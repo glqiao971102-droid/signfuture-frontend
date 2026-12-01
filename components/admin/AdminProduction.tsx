@@ -20,7 +20,8 @@ type Col = { key: string; title: string; stage: string; hint?: string };
 // Each column maps 1:1 to a customer status — moving a card here sets that
 // status on the order. The stage sent to the backend equals the column key.
 const COLUMNS: Col[] = [
-  { key: "in_progress", title: "Job In Progress", stage: "in_progress", hint: "New orders land here" },
+  { key: "check_file", title: "Check File", stage: "check_file", hint: "New orders land here — check the artwork/files, then advance" },
+  { key: "in_progress", title: "Job In Progress", stage: "in_progress" },
   { key: "router_3d", title: "Router & 3D Printer", stage: "router_3d" },
   { key: "qc", title: "QC", stage: "qc" },
   { key: "staged", title: "Ready for AC / RS", stage: "staged", hint: "Finished early — set a release time" },
@@ -36,6 +37,7 @@ const isDoneLane = (lane: string) => DONE_LANES.includes(lane);
 
 // The dropdown a card offers to move between stages (values = column keys).
 const STAGE_OPTIONS: { value: string; label: string }[] = [
+  { value: "check_file", label: "Check File" },
   { value: "in_progress", label: "Job In Progress" },
   { value: "router_3d", label: "Router & 3D Printer" },
   { value: "qc", label: "QC" },
@@ -69,8 +71,8 @@ const CONFIRM_STAGE: Record<string, string> = {
 
 // Which board column a job falls into, from its status + production stage.
 function laneOf(j: ProductionJob): string {
-  // New (waiting/pending) jobs land directly in Job In Progress.
-  if (j.status === "waiting" || j.status === "pending_confirmation") return "in_progress";
+  // New (waiting/pending) jobs and jobs being file-checked land in Check File.
+  if (j.status === "waiting" || j.status === "pending_confirmation" || j.status === "check_file") return "check_file";
   if (j.status === "processing") {
     if (j.productionStage === "router_3d") return "router_3d";
     if (j.productionStage === "qc") return "qc";
@@ -88,6 +90,42 @@ function laneOf(j: ProductionJob): string {
 function stageValueOf(j: ProductionJob): string {
   return laneOf(j);
 }
+
+// A 3D-printed box-up job (the 3D LED Box Up product).
+function isBoxUp(j: ProductionJob): boolean {
+  const n = (j.productName ?? "").toLowerCase();
+  return n.includes("box up") || n.includes("box-up");
+}
+
+// In the Check File lane, a MAIN card keeps its urgency colour only when the job is
+// made IN-HOUSE by production; otherwise it turns GOLD because the PURCHASE person
+// orders it from a supplier. In-house = 3D box-up, neon sign, and plain die-cut PVC
+// foamboard (foamboard WITH UV printing is outsourced → gold). Everything else
+// (inkjet, acrylic sheet, stands, …) is purchase → gold.
+function isInHouseJob(j: ProductionJob): boolean {
+  const n = (j.productName ?? "").toLowerCase();
+  if (isBoxUp(j)) return true; // 3D LED Box Up — 3D printed in-house
+  if (n.includes("neon")) return true; // Neon Sign — bent in-house
+  if (n.includes("pvc foamboard") || n.includes("pvc foam board")) {
+    // plain die cut = in-house CNC; die cut + UV printing = outsourced print → gold
+    return !(j.options ?? []).some((o) => /uv\s*print/i.test(o.value));
+  }
+  return false;
+}
+
+// Add-ons on a BOX-UP job that must be ORDERED SEPARATELY from a supplier
+// (UV-printed sticker, 2K spray paint, 10mm clear acrylic). In the Check File lane
+// each matching add-on gets its own GOLD twin card — same job number + a "(… order)"
+// tag — so the PURCHASE person (who places the supplier order) sees it apart from the
+// PRODUCTION person (the 3D craft). Only generated for box-up; other products that
+// need ordering just turn their own main card gold (see isInHouseJob).
+const SEPARATE_ORDERS: { key: string; label: string; match: (j: ProductionJob) => boolean }[] = [
+  { key: "sticker", label: "(sticker order)", match: (j) => (j.options ?? []).some((o) => /uv\s*print/i.test(o.value)) },
+  { key: "spray", label: "(2K spray order)", match: (j) => (j.options ?? []).some((o) => /2k\s*spray/i.test(o.value)) },
+  // "10mm Clear Acrylic" can arrive as a "Type" option value OR baked into the
+  // product name (3D Printer (Backlit / Front & Backlit with 10mm Clear Acrylic)).
+  { key: "acrylic", label: "(acrylic order)", match: (j) => /10\s*mm\s*clear\s*acrylic/i.test(`${j.productName ?? ""} ${(j.options ?? []).map((o) => o.value).join(" ")}`) },
+];
 
 // Malaysia "now": today's date (YYYY-MM-DD) and the current hour (0–23),
 // independent of the admin's own browser timezone.
@@ -189,6 +227,9 @@ export default function AdminProduction() {
   const [error, setError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<number | null>(null);
   const [openJobId, setOpenJobId] = useState<number | null>(null);
+  // When a GOLD twin card is opened, which add-on it is (sticker/spray/acrylic) so
+  // the modal shows the focused PURCHASE task instead of the production controls.
+  const [openSep, setOpenSep] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   // Which month each done column (Collected / Shipped) is viewing (YYYY-MM);
@@ -333,6 +374,34 @@ export default function AdminProduction() {
     }
   }
 
+  // A box-up's add-ons still awaiting a supplier order (sticker / 2K spray / acrylic).
+  const pendingTwins = (j: ProductionJob) =>
+    isBoxUp(j) ? SEPARATE_ORDERS.filter((so) => so.match(j) && !j.separateOrders?.[so.key]) : [];
+  // One gold "(… order)" purchase-task card. Opens the focused PURCHASE task modal.
+  const renderTwin = (j: ProductionJob, so: { key: string; label: string }) => (
+    <ProductionCard
+      key={`${j.id}-${so.key}`}
+      job={j}
+      now={now}
+      saving={false}
+      onOpen={(x) => {
+        setOpenJobId(x.id);
+        setOpenSep(so.key);
+      }}
+      gold
+      tag={so.label}
+    />
+  );
+  // Purchase tasks live in Check File as the purchase person's DAILY WORKLIST, in
+  // their OWN grouped section (sorted by job number) BELOW the file-review main
+  // cards. A box-up's unordered add-ons stay here — in a stable position — even
+  // after production moves the main card on to Job In Progress etc.; moving the main
+  // never shifts the twin. They clear only when the purchase person marks them
+  // ordered. Collected across ALL active lanes, not just the Check File lane.
+  const purchaseTwinCards = [...visibleJobs]
+    .filter((j) => !isDoneLane(laneOf(j)))
+    .sort((a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true, sensitivity: "base" }) || a.jobNo - b.jobNo)
+    .flatMap((j) => pendingTwins(j).map((so) => renderTwin(j, so)));
 
   return (
     <div className="prod-wrap">
@@ -399,20 +468,50 @@ export default function AdminProduction() {
                 <div className="prod-col-body">
                   {isDoneLane(col.key)
                     ? renderDoneMonth(col.key, list)
-                    : list.map((j) => (
-                        <ProductionCard
-                          key={j.id}
-                          job={j}
-                          now={now}
-                          saving={savingId === j.id}
-                          onOpen={(x) => setOpenJobId(x.id)}
-                          selectable={!!next && !readOnly}
-                          canSelect={canAdvance(j, col.key)}
-                          checked={selected.has(j.id)}
-                          onToggle={() => toggleSelect(j.id)}
-                        />
-                      ))}
-                  {list.length === 0 && <div className="prod-empty">—</div>}
+                    : list.flatMap((j) => {
+                        // In Check File, a job that isn't made in-house turns GOLD —
+                        // the purchase person orders it from a supplier.
+                        const goldMain = col.key === "check_file" && !isInHouseJob(j);
+                        // Past Check File, a box-up main card whose outsource add-ons
+                        // aren't all ordered yet shows HALF gold as a reminder.
+                        const halfGold = col.key !== "check_file" && pendingTwins(j).length > 0;
+                        const card = (
+                          <ProductionCard
+                            key={j.id}
+                            job={j}
+                            now={now}
+                            saving={savingId === j.id}
+                            onOpen={(x) => {
+                              setOpenJobId(x.id);
+                              setOpenSep(null);
+                            }}
+                            selectable={!!next && !readOnly}
+                            canSelect={canAdvance(j, col.key)}
+                            checked={selected.has(j.id)}
+                            onToggle={() => toggleSelect(j.id)}
+                            gold={goldMain}
+                            halfGold={halfGold}
+                          />
+                        );
+                        // Twins are NOT rendered inline next to the main card — they live
+                        // in their own grouped "Purchase orders" section below (see
+                        // purchaseTwinCards) so a twin keeps a stable position and never
+                        // moves/disappears when production advances its main card.
+                        return [card];
+                      })}
+                  {/* The purchase person's daily worklist: every box-up's unordered
+                      add-ons, grouped + sorted by number, STAYING in Check File (in a
+                      stable spot) until the purchase person marks each one ordered —
+                      regardless of which lane its main card is in. */}
+                  {col.key === "check_file" && purchaseTwinCards.length > 0 && (
+                    <>
+                      <div className="prod-twin-divider">Outsource</div>
+                      {purchaseTwinCards}
+                    </>
+                  )}
+                  {(col.key === "check_file" ? list.length === 0 && purchaseTwinCards.length === 0 : list.length === 0) && (
+                    <div className="prod-empty">—</div>
+                  )}
                 </div>
               </div>
             );
@@ -425,7 +524,11 @@ export default function AdminProduction() {
           job={openJob}
           now={now}
           readOnly={readOnly}
-          onClose={() => setOpenJobId(null)}
+          sep={openSep}
+          onClose={() => {
+            setOpenJobId(null);
+            setOpenSep(null);
+          }}
           onMove={move}
           onSavedNote={load}
         />
@@ -454,7 +557,16 @@ export default function AdminProduction() {
         </div>
         {shown.length === 0 && <div className="prod-empty">No jobs in {monthLabelOf(sel)}</div>}
         {shown.map((j) => (
-          <ProductionCard key={j.id} job={j} now={now} saving={savingId === j.id} onOpen={(x) => setOpenJobId(x.id)} />
+          <ProductionCard
+            key={j.id}
+            job={j}
+            now={now}
+            saving={savingId === j.id}
+            onOpen={(x) => {
+              setOpenJobId(x.id);
+              setOpenSep(null);
+            }}
+          />
         ))}
       </>
     );
@@ -472,6 +584,9 @@ function ProductionCard({
   canSelect = true,
   checked = false,
   onToggle,
+  gold = false,
+  halfGold = false,
+  tag,
 }: {
   job: ProductionJob;
   now: { today: string; hour: number };
@@ -481,6 +596,11 @@ function ProductionCard({
   canSelect?: boolean;
   checked?: boolean;
   onToggle?: () => void;
+  gold?: boolean;
+  // Box-up main card with outsource add-ons still unordered → half urgency colour,
+  // half gold (a reminder its Check File "Mark as ordered" isn't done yet).
+  halfGold?: boolean;
+  tag?: string;
 }) {
   const u = urgencyOf(job, now);
   const lane = laneOf(job);
@@ -503,11 +623,12 @@ function ProductionCard({
           aria-label={`Select ${job.jobRef}`}
         />
       )}
-      <button type="button" className={`prod-card prod-${u.level}${saving ? " is-saving" : ""}${selectable ? " is-selectable" : ""}`} onClick={() => onOpen(job)}>
+      <button type="button" className={`prod-card prod-${u.level}${gold ? " prod-card-gold" : ""}${halfGold ? " prod-half-gold" : ""}${saving ? " is-saving" : ""}${selectable ? " is-selectable" : ""}`} onClick={() => onOpen(job)}>
       <div className="prod-card-top">
         <strong className="prod-card-ref">{job.jobRef}</strong>
-        {job.qty > 1 && <span className="prod-card-qty">×{job.qty}</span>}
-        {job.productionNote && <span className="prod-card-hasnote" title="Has a description">📝</span>}
+        {tag && <span className="prod-card-extra-tag">{tag}</span>}
+        {!tag && job.qty > 1 && <span className="prod-card-qty">×{job.qty}</span>}
+        {!tag && job.productionNote && <span className="prod-card-hasnote" title="Has a description">📝</span>}
       </div>
       {done ? (
         <div className={`prod-due prod-due-${u.level}`}>
@@ -622,6 +743,7 @@ function JobModal({
   job,
   now,
   readOnly = false,
+  sep = null,
   onClose,
   onMove,
   onSavedNote,
@@ -629,12 +751,17 @@ function JobModal({
   job: ProductionJob;
   now: { today: string; hour: number };
   readOnly?: boolean;
+  // When set (sticker/spray/acrylic), the modal is a focused PURCHASE task for that
+  // separately-ordered add-on instead of the production view.
+  sep?: string | null;
   onClose: () => void;
   onMove: (j: ProductionJob, stage: string) => Promise<void>;
   onSavedNote: () => void;
 }) {
   const [note, setNote] = useState(job.productionNote ?? "");
   const [activity, setActivity] = useState<{ actor: string; text: string | null; at: string | null }[]>([]);
+  const [sepOrders, setSepOrders] = useState<Record<string, { at: string; by: number; byName: string }>>(job.separateOrders ?? {});
+  const [savingSep, setSavingSep] = useState<string | null>(null);
   const [loadingAct, setLoadingAct] = useState(true);
   const [savingNote, setSavingNote] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -661,6 +788,7 @@ function JobModal({
     try {
       const r = await api.adminProductionJob(job.orderId, job.id);
       setActivity(r.activity);
+      if (r.separateOrders) setSepOrders(r.separateOrders);
       setNote((prev) => (prev === (job.productionNote ?? "") ? r.productionNote ?? "" : prev));
     } catch {
       /* ignore */
@@ -672,6 +800,23 @@ function JobModal({
   useEffect(() => {
     loadActivity();
   }, [loadActivity]);
+
+  // Add-ons on THIS box-up that are ordered separately from a supplier, each with
+  // its current purchase status. Drives the "(… order)" purchase task / checklist.
+  const sepItems = isBoxUp(job) ? SEPARATE_ORDERS.filter((s) => s.match(job)) : [];
+  async function toggleSep(key: string, done: boolean) {
+    setSavingSep(key);
+    try {
+      const r = await api.adminSetSeparateOrder(job.orderId, job.id, key, done);
+      setSepOrders(r.separateOrders);
+      await loadActivity();
+      onSavedNote(); // refresh the board so the gold twin drops off / comes back
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Could not update the purchase task");
+    } finally {
+      setSavingSep(null);
+    }
+  }
 
   const u = urgencyOf(job, now);
   const done = isDoneLane(laneOf(job));
@@ -850,6 +995,71 @@ function JobModal({
           </div>
         )}
 
+        {/* PURCHASE task(s): box-up add-ons ordered SEPARATELY from a supplier.
+            Marking one records who + when (below + in Activity) and never moves the
+            job into Job In Progress. Opened from a gold twin → focused single task;
+            opened from the main card → a checklist of all the job's separate orders. */}
+        {sep ? (
+          (() => {
+            const so = SEPARATE_ORDERS.find((s) => s.key === sep);
+            const rec = sepOrders[sep];
+            return (
+              <div className="prod-sep-box">
+                <div className="prod-modal-label">Purchase task {so ? so.label : ""}</div>
+                <div className="prod-sep-task">
+                  <div className="prod-sep-name">Order this from the supplier — separate from the 3D craft.</div>
+                  {rec ? (
+                    <div className="prod-sep-done">✓ Ordered by <strong>{rec.byName}</strong> · {fmtActivityTime(rec.at)}</div>
+                  ) : (
+                    <div className="prod-sep-pending">⏳ Not ordered yet</div>
+                  )}
+                  {!readOnly &&
+                    (rec ? (
+                      <button type="button" className="hero-btn" disabled={savingSep === sep} onClick={() => toggleSep(sep, false)}>
+                        {savingSep === sep ? "…" : "Undo"}
+                      </button>
+                    ) : (
+                      <button type="button" className="hero-btn primary" disabled={savingSep === sep} onClick={() => toggleSep(sep, true)}>
+                        {savingSep === sep ? "Saving…" : "✓ Mark as ordered"}
+                      </button>
+                    ))}
+                </div>
+              </div>
+            );
+          })()
+        ) : (
+          sepItems.length > 0 && (
+            <div className="prod-sep-box">
+              <div className="prod-modal-label">Separate orders (purchase)</div>
+              {sepItems.map((s) => {
+                const rec = sepOrders[s.key];
+                return (
+                  <div key={s.key} className="prod-sep-task">
+                    <div className="prod-sep-name">{s.label}</div>
+                    {rec ? (
+                      <div className="prod-sep-done">✓ Ordered by <strong>{rec.byName}</strong> · {fmtActivityTime(rec.at)}</div>
+                    ) : (
+                      <div className="prod-sep-pending">⏳ Pending</div>
+                    )}
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        className={`hero-btn${rec ? "" : " primary"}`}
+                        disabled={savingSep === s.key}
+                        onClick={() => toggleSep(s.key, !rec)}
+                      >
+                        {savingSep === s.key ? "…" : rec ? "Undo" : "✓ Mark ordered"}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )
+        )}
+
+        {!sep && (
+          <>
         {readOnly && (
           <div className="prod-readonly-note" style={{ margin: "10px 0 0" }}>👁 View-only — you can’t change this job.</div>
         )}
@@ -1040,6 +1250,8 @@ function JobModal({
               {savingNote ? "Saving…" : "Save description"}
             </button>
           </div>
+        )}
+          </>
         )}
 
         <div className="prod-modal-label">Activity</div>

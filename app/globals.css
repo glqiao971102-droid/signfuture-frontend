@@ -2511,6 +2511,7 @@ a { color: inherit; text-decoration: none; }
 .rs-hold { color: #ff9f43; border-color: rgba(255, 159, 67, 0.5); background: rgba(255, 159, 67, 0.12); }
 .rs-ready { color: #b08bff; border-color: rgba(176, 139, 255, 0.5); background: rgba(176, 139, 255, 0.12); }
 .rs-pending-confirm { color: #ffb03c; border-color: rgba(255, 176, 60, 0.55); background: rgba(255, 176, 60, 0.12); }
+.rs-checkfile { color: #2dd4bf; border-color: rgba(45, 212, 191, 0.55); background: rgba(45, 212, 191, 0.12); }
 .rs-quoted { color: #35d8ff; border-color: rgba(53, 216, 255, 0.5); background: rgba(53, 216, 255, 0.12); }
 
 /* Member's quoted price table + confirm (in Your recent requests). */
@@ -6296,6 +6297,31 @@ button.cart-addr-choice:disabled { opacity: 0.4; cursor: not-allowed; }
 .prod-card.prod-soon { border-left-color: #6fd0ff; }
 .prod-card.prod-today { border-left-color: #ffab3c; background: rgba(255,168,60,0.1); }
 .prod-card.prod-overdue { border-left-color: #ff566e; background: rgba(255,86,110,0.12); }
+/* GOLD card in the Check File lane = the PURCHASE person orders it from a supplier
+   (comes AFTER the urgency rules above so it overrides their colour). Covers the
+   add-on twin cards (sticker / 2K spray / 10mm acrylic) AND any job that isn't made
+   in-house. In-house jobs (3D box-up, neon, plain die-cut PVC foamboard) keep their
+   urgency colour. The "(… order)" tag still says WHAT the twin is for. */
+.prod-card.prod-card-gold { border-color: rgba(227,179,65,0.55); border-left-color: #e3b341; background: rgba(227,179,65,0.13); }
+.prod-card.prod-card-gold .prod-card-ref { color: #f0c758; }
+.prod-card-extra-tag { font-size: 10px; font-weight: 800; color: #f0c758; background: rgba(227,179,65,0.2); border: 1px solid rgba(227,179,65,0.55); border-radius: 999px; padding: 1px 7px; margin-left: 6px; }
+/* Header above the grouped purchase-task twins in Check File — their own stable
+   worklist, separate from the file-review main cards. */
+.prod-twin-divider { margin: 12px 0 2px; padding-top: 9px; border-top: 1px dashed rgba(227,179,65,0.45); font-size: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: #e3b341; }
+/* Box-up MAIN card (past Check File) whose outsource add-ons aren't ALL marked
+   ordered yet: just a GOLD RIGHT BORDER (no fill inside the card) — a reminder the
+   Check File "Mark as ordered" is still outstanding. Clears once every twin is
+   marked ordered. */
+.prod-card.prod-half-gold { border-right: 3px solid #e3b341; }
+/* Purchase-task panel in the job modal: the box-up's separately-ordered add-ons,
+   each with who/when it was ordered + a Mark/Undo button (gold = purchase). */
+.prod-sep-box { margin: 12px 0 0; padding: 10px 12px; border: 1px solid rgba(227,179,65,0.4); border-radius: 10px; background: rgba(227,179,65,0.07); }
+.prod-sep-task { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 7px 0; }
+.prod-sep-task + .prod-sep-task { border-top: 1px solid rgba(255,255,255,0.06); }
+.prod-sep-name { font-weight: 700; color: #f0c758; font-size: 13px; }
+.prod-sep-done { font-size: 12px; color: #9fe6c0; }
+.prod-sep-pending { font-size: 12px; color: var(--muted); }
+.prod-sep-task .hero-btn { margin-left: auto; padding: 4px 12px; font-size: 12px; }
 /* Finished-job record on Available for Collection / Ready to Ship: whole box
    outlined cyan when completed on time, red when it was completed late. */
 .prod-card.prod-ontime { border-color: #35d8ff; border-left-color: #35d8ff; background: rgba(53,216,255,0.08); }

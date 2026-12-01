@@ -13,6 +13,7 @@ const STATUS_META: Record<string, { label: string; cls: string; pct: number }> =
   on_hold: { label: "On Hold", cls: "rs-hold", pct: 5 },
   waiting: { label: "Waiting Order", cls: "rs-pending", pct: 10 },
   pending: { label: "Waiting Order", cls: "rs-pending", pct: 10 },
+  check_file: { label: "Check File", cls: "rs-checkfile", pct: 20 },
   processing: { label: "Processing", cls: "rs-progress", pct: 35 },
   production: { label: "In Production", cls: "rs-progress", pct: 55 },
   ready: { label: "Available for Collection", cls: "rs-ready", pct: 80 },
@@ -31,6 +32,7 @@ const STATUS_ORDER = [
   "pending_confirmation",
   "on_hold",
   "waiting",
+  "check_file",
   "processing",
   "production",
   "ready",
@@ -64,6 +66,12 @@ const STATUS_GUIDE: { key: string; label: string; cls: string; desc: string }[] 
     label: "On Hold",
     cls: "rs-hold",
     desc: "Temporarily paused — e.g. awaiting artwork approval, payment, or stock.",
+  },
+  {
+    key: "check_file",
+    label: "Check File",
+    cls: "rs-checkfile",
+    desc: "We're checking your artwork and files before production starts.",
   },
   {
     key: "processing",

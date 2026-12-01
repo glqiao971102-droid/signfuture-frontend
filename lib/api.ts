@@ -1159,8 +1159,15 @@ export const api = {
     }>(`/api/v1/admin/production/stats?months=${months}`);
   },
   adminProductionJob(orderId: number, itemId: number) {
-    return request<{ productionNote: string | null; activity: { actor: string; text: string | null; at: string | null }[] }>(
+    return request<{ productionNote: string | null; separateOrders?: SeparateOrderMap; activity: { actor: string; text: string | null; at: string | null }[] }>(
       `/api/v1/admin/production/orders/${orderId}/items/${itemId}`,
+    );
+  },
+  /** Mark (or un-mark) a box-up add-on's separate supplier order as placed (purchase). */
+  adminSetSeparateOrder(orderId: number, itemId: number, key: string, done: boolean) {
+    return request<{ success: boolean; separateOrders: SeparateOrderMap }>(
+      `/api/v1/admin/production/orders/${orderId}/items/${itemId}/separate-order`,
+      { method: "PATCH", body: JSON.stringify({ key, done }) },
     );
   },
   adminSaveProductionNote(orderId: number, itemId: number, note: string) {
@@ -1619,7 +1626,11 @@ export type ProductionJob = {
   productionNote: string | null;
   handoverPhotos: { url: string; name?: string }[];
   qcPhotos: { url: string; name?: string }[];
+  // Purchase-task completion for box-up add-ons ordered separately from a supplier
+  // (sticker / spray / acrylic). Keyed by add-on; present = ordered (who + when).
+  separateOrders?: Record<string, { at: string; by: number; byName: string }>;
 };
+export type SeparateOrderMap = Record<string, { at: string; by: number; byName: string }>;
 export type ProductionHoliday = { id: number; day: string; label: string | null };
 
 export type DropboxSettings = {

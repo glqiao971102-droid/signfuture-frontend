@@ -157,7 +157,7 @@ function displayOptionValue(value: string, orderDate: string | null | undefined)
 // Fallback labels + display order for the per-job status summary shown in the
 // orders list (active statuses first, then the "needs attention" ones).
 const STATUS_LABEL_FALLBACK: Record<string, string> = {
-  waiting: "Waiting Order", on_hold: "On Hold", processing: "Processing", production: "In Production",
+  waiting: "Waiting Order", check_file: "Check File", on_hold: "On Hold", processing: "Processing", production: "In Production",
   ready: "Available for Collection", collection: "Pickup Already", delivery: "Delivery Arranged",
   shipped: "Ready to Ship", delivered: "Shipped", completed: "Completed", cancelled: "Cancelled", refunded: "Refunded", failed: "Failed",
 };
@@ -165,7 +165,7 @@ const STATUS_LABEL_FALLBACK: Record<string, string> = {
 // so the pipeline (received → in production → ready → completed) reads at a glance.
 const STATUS_TIERS: { label: string; values: string[] }[] = [
   { label: "① Order received", values: ["pending_confirmation", "waiting"] },
-  { label: "② In production", values: ["on_hold", "processing"] },
+  { label: "② In production", values: ["on_hold", "check_file", "processing"] },
   { label: "③ Ready", values: ["ready", "shipped"] },
   { label: "④ Completed", values: ["delivered", "collection"] },
   { label: "Cancelled", values: ["cancelled"] },
@@ -184,7 +184,7 @@ function statusTiers(statuses: { value: string; label: string }[]) {
 }
 
 const DISPLAY_RANK: Record<string, number> = {
-  processing: 0, production: 1, ready: 2, delivery: 3, delivered: 4, collection: 5, completed: 6,
+  check_file: 0, processing: 0, production: 1, ready: 2, delivery: 3, delivered: 4, collection: 5, completed: 6,
   waiting: 7, pending_confirmation: 7, on_hold: 8, cancelled: 9, refunded: 9, failed: 9,
 };
 /** Distinct job statuses in a sensible order (deduped — repeats show once). */
