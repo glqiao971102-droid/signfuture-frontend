@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { useCart } from "@/components/CartProvider";
+import RemarkField from "@/components/RemarkField";
 import ArtworkUpload from "@/components/ArtworkUpload";
 import { api } from "@/lib/api";
 import { tierIndex } from "@/lib/tier";
@@ -80,6 +81,7 @@ const addWorkingDays = (days: number) => {
 export default function AcrylicSheetProduct() {
   const { user } = useAuth();
   const { add } = useCart();
+  const [remark, setRemark] = useState("");
 
   const [material, setMaterial] = useState(MATERIAL[0].label);
   const [materialOpen, setMaterialOpen] = useState(false);
@@ -159,7 +161,7 @@ export default function AcrylicSheetProduct() {
         artworks = [{ url: __up.url, name: artworkFile.name }];
       } catch { /* keep going; artwork can be re-attached later */ }
     }
-    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/acrylic-sheet-hero.png", tierPrices: tierTotals, spec: { pricer: "lookup", key: "acrylic-sheet", path: [finishKey, groupKey, sizeKey], collect, qty }, meta: `Material: ${material} · Finishing: ${finishing} · Thickness: ${thickness} · Size: ${sizeOpt.label} · Qty: ${qty} · Artwork: ${artworkQty} · ${collectOpt.label}` });
+    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/acrylic-sheet-hero.png", tierPrices: tierTotals, spec: { pricer: "lookup", key: "acrylic-sheet", path: [finishKey, groupKey, sizeKey], collect, qty }, meta: `Material: ${material} · Finishing: ${finishing} · Thickness: ${thickness} · Size: ${sizeOpt.label} · Qty: ${qty} · Artwork: ${artworkQty} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -250,6 +252,8 @@ export default function AcrylicSheetProduct() {
               ))}
             </select>
           </div>
+
+          <RemarkField value={remark} onChange={setRemark} />
 
           <ArtworkUpload
             qty={artworkQty}

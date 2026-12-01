@@ -1195,8 +1195,9 @@ export default function AdminOrders() {
                                   </span>
                                 );
                               }
+                              const isRemark = o.label.trim().toLowerCase() === "remark";
                               return (
-                                <span key={o.label}>
+                                <span key={o.label} style={isRemark ? { color: "#ff5a5a", fontWeight: 700 } : undefined}>
                                   {o.label}: {displayOptionValue(o.value, nativeDetail.date)}
                                   {canEdit && (
                                     <button
@@ -1447,7 +1448,7 @@ export default function AdminOrders() {
                             {l.options.length > 0 && (
                               <div className="adm-line-opts">
                                 {l.options.map((o) => (
-                                  <span key={o.label}>
+                                  <span key={o.label} style={o.label.trim().toLowerCase() === "remark" ? { color: "#ff5a5a", fontWeight: 700 } : undefined}>
                                     {o.label}: {o.value}
                                   </span>
                                 ))}

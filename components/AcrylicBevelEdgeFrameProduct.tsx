@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useCart } from "@/components/CartProvider";
+import RemarkField from "@/components/RemarkField";
 import ArtworkUpload from "@/components/ArtworkUpload";
 import { api } from "@/lib/api";
 import { BEVEL_PRICE } from "@/lib/acrylicBevelPrices";
@@ -114,6 +115,7 @@ const addWorkingDays = (days: number) => {
 
 export default function AcrylicBevelEdgeFrameProduct() {
   const { add } = useCart();
+  const [remark, setRemark] = useState("");
 
   const [material, setMaterial] = useState(MATERIAL[0].label);
   const [materialOpen, setMaterialOpen] = useState(false);
@@ -190,7 +192,7 @@ export default function AcrylicBevelEdgeFrameProduct() {
         artworks = [{ url: __up.url, name: artworkFile.name }];
       } catch { /* keep going; artwork can be re-attached later */ }
     }
-    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/acrylic-bevel-edge-frame-hero.png", meta: `Material: ${material} · Thickness: ${thickness} · Size: ${sizeOpt.label} · Finishing: ${finishing} · Qty: ${qty} · Artwork: ${artworkQty} · ${collectOpt.label}` });
+    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/acrylic-bevel-edge-frame-hero.png", meta: `Material: ${material} · Thickness: ${thickness} · Size: ${sizeOpt.label} · Finishing: ${finishing} · Qty: ${qty} · Artwork: ${artworkQty} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -281,6 +283,8 @@ export default function AcrylicBevelEdgeFrameProduct() {
               ))}
             </select>
           </div>
+
+          <RemarkField value={remark} onChange={setRemark} />
 
           <ArtworkUpload
             qty={artworkQty}

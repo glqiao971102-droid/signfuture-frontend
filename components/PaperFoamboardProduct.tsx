@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { useCart } from "@/components/CartProvider";
+import RemarkField from "@/components/RemarkField";
 import ArtworkUpload from "@/components/ArtworkUpload";
 import { api } from "@/lib/api";
 import { tierIndex } from "@/lib/tier";
@@ -65,6 +66,7 @@ const addWorkingDays = (days: number) => {
 export default function PaperFoamboardProduct() {
   const { user } = useAuth();
   const { add } = useCart();
+  const [remark, setRemark] = useState("");
 
   const [finishing, setFinishing] = useState(FINISHING[0]);
   const [thickness, setThickness] = useState(THICKNESS[0]);
@@ -135,7 +137,7 @@ export default function PaperFoamboardProduct() {
       } catch { /* keep going; artwork can be re-attached later */ }
     }
     // Made-to-order CNC-cut product — deliverable, even though cross-listed under Materials.
-    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: HERO_IMAGE, deliverable: true, tierPrices: tierTotals, spec: { pricer: "lookup", key: "paper-foamboard", path: [finishKey, sizeKey], collect, qty }, meta: `Material: Paper Foamboard · Finishing: ${finishing} · Thickness: ${thickness} · Size: ${sizeLabel} · Qty: ${qty} · Artwork: ${artworkQty} · ${collectOpt.label}` });
+    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: HERO_IMAGE, deliverable: true, tierPrices: tierTotals, spec: { pricer: "lookup", key: "paper-foamboard", path: [finishKey, sizeKey], collect, qty }, meta: `Material: Paper Foamboard · Finishing: ${finishing} · Thickness: ${thickness} · Size: ${sizeLabel} · Qty: ${qty} · Artwork: ${artworkQty} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -184,6 +186,8 @@ export default function PaperFoamboardProduct() {
               ))}
             </select>
           </div>
+
+          <RemarkField value={remark} onChange={setRemark} />
 
           <ArtworkUpload
             qty={artworkQty}

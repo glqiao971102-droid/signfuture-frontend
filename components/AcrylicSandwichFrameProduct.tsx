@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useCart } from "@/components/CartProvider";
+import RemarkField from "@/components/RemarkField";
 import ArtworkUpload from "@/components/ArtworkUpload";
 import { api } from "@/lib/api";
 import { SANDWICH_PRICE } from "@/lib/acrylicSandwichPrices";
@@ -108,6 +109,7 @@ const addWorkingDays = (days: number) => {
 
 export default function AcrylicSandwichFrameProduct() {
   const { add } = useCart();
+  const [remark, setRemark] = useState("");
 
   const [material, setMaterial] = useState(MATERIAL[0].label);
   const [thickness, setThickness] = useState(THICKNESS[0]);
@@ -181,7 +183,7 @@ export default function AcrylicSandwichFrameProduct() {
         artworks = [{ url: __up.url, name: artworkFile.name }];
       } catch { /* keep going; artwork can be re-attached later */ }
     }
-    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/acrylic-sandwich-frame-hero.png", meta: `Material: ${material} · Thickness: ${thickness} · Size: ${sizeOpt.label} · Qty: ${qty} · Artwork: ${artworkQty} · ${collectOpt.label}` });
+    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/acrylic-sandwich-frame-hero.png", meta: `Material: ${material} · Thickness: ${thickness} · Size: ${sizeOpt.label} · Qty: ${qty} · Artwork: ${artworkQty} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -227,6 +229,8 @@ export default function AcrylicSandwichFrameProduct() {
               ))}
             </select>
           </div>
+
+          <RemarkField value={remark} onChange={setRemark} />
 
           <ArtworkUpload
             qty={artworkQty}

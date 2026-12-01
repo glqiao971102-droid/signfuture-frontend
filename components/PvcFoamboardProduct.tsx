@@ -8,6 +8,7 @@ import ArtworkUpload from "@/components/ArtworkUpload";
 import { api } from "@/lib/api";
 import { tierIndex } from "@/lib/tier";
 import { PVC_PRICE } from "@/lib/pvcFoamboardPrices";
+import RemarkField from "@/components/RemarkField";
 
 const PRODUCT_NAME = "PVC Foamboard";
 const PRODUCT_HREF = "/catalog/pvc-foamboard";
@@ -79,6 +80,7 @@ export default function PvcFoamboardProduct() {
     if (nextClosed && collect === "next") setCollect(COLLECT[0].key);
   }, [nextClosed, collect]);
   const [qty, setQty] = useState(1);
+  const [remark, setRemark] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [artwork, setArtwork] = useState("");
   const [artworkFile, setArtworkFile] = useState<File | null>(null);
@@ -132,7 +134,7 @@ export default function PvcFoamboardProduct() {
       } catch { /* keep going; artwork can be re-attached later */ }
     }
     // Made-to-order CNC-cut product — deliverable, even though cross-listed under Materials.
-    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/pvc-foamboard-hero.png", deliverable: true, tierPrices: tierTotals, spec: { pricer: "lookup", key: "pvc-foamboard", path: [finishKey, thickKey, sizeKey], collect, qty }, meta: `Material: PVC Foamboard · Thickness: ${thickness} · Size: ${sizeOpt.label} · Finishing: ${finishing} · Qty: ${qty} · Artwork: ${artworkQty} · ${collectOpt.label}` });
+    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/pvc-foamboard-hero.png", deliverable: true, tierPrices: tierTotals, spec: { pricer: "lookup", key: "pvc-foamboard", path: [finishKey, thickKey, sizeKey], collect, qty }, meta: `Material: PVC Foamboard · Thickness: ${thickness} · Size: ${sizeOpt.label} · Finishing: ${finishing} · Qty: ${qty} · Artwork: ${artworkQty} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -182,6 +184,8 @@ export default function PvcFoamboardProduct() {
             </select>
           </div>
 
+          <RemarkField value={remark} onChange={setRemark} />
+
           <ArtworkUpload
             qty={artworkQty}
             onQty={setArtworkQty}
@@ -224,6 +228,7 @@ export default function PvcFoamboardProduct() {
           </div>
 
           {/* Upload artwork (unchanged) */}
+
         </section>
 
         {/* RIGHT: two separate frames — Product Detail + Order */}

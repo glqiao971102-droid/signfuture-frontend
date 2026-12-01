@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { useCart } from "@/components/CartProvider";
+import RemarkField from "@/components/RemarkField";
 import { api } from "@/lib/api";
 
 const MATERIAL = ["Tarpaulin 380gsm"];
@@ -63,6 +64,7 @@ const addWorkingDays = (days: number) => {
 export default function JumboBannerProduct() {
   const { user } = useAuth();
   const { add } = useCart();
+  const [remark, setRemark] = useState("");
 
   const [material, setMaterial] = useState(MATERIAL[0]);
   const [tech, setTech] = useState(PRINT_TECH[0]);
@@ -144,7 +146,7 @@ export default function JumboBannerProduct() {
       href: "/catalog/jumbo-banner",
       price: total,
       image: "/products/jumbo-banner-hero.png",
-      meta: `Material: ${material} · Printing: ${tech} · Size: ${size} · Finishing: ${finishing} · Qty: ${qty} · ${collectOpt.label}`,
+      meta: `Material: ${material} · Printing: ${tech} · Size: ${size} · Finishing: ${finishing} · Qty: ${qty} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}`,
     });
     setAdded(true);
   };
@@ -220,7 +222,10 @@ export default function JumboBannerProduct() {
             {artwork && <span className="xprod-artwork-name">✓ {artwork}</span>}
           </label>
 
+          <RemarkField value={remark} onChange={setRemark} />
+
           {/* Collect Date sits last in the form, matching the Inkjet pages. */}
+
           <div className="xprod-collectp">
             <h3>Collect Date</h3>
             <div className="xprod-collect-grid">

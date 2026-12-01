@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { useCart } from "@/components/CartProvider";
+import RemarkField from "@/components/RemarkField";
 import { api } from "@/lib/api";
 import { usePricingConfig } from "@/lib/usePricingConfig";
 import { tierIndex } from "@/lib/tier";
@@ -57,6 +58,7 @@ const addWorkingDays = (days: number) => {
 export default function DoorBuntingStandProduct() {
   const { user } = useAuth();
   const { add } = useCart();
+  const [remark, setRemark] = useState("");
 
   const [finishing, setFinishing] = useState(FINISHING[0]);
   const [tech, setTech] = useState(PRINT_TECH[0]);
@@ -134,7 +136,7 @@ export default function DoorBuntingStandProduct() {
         artworks = [{ url: __up.url, name: artworkFile.name }];
       } catch { /* keep going; artwork can be re-attached later */ }
     }
-    add({ artworks, label: "Door Bunting Stand", href: "/catalog/door-bunting-stand", price: total, image: "/products/door-bunting-stand-hero.png", tierPrices: tierTotals, spec: { pricer: "stand", key: "door-bunting-stand", finishing, tech, lam, collect, qty }, meta: `Finishing: ${finishing}${standOnly ? "" : ` · Printing: ${tech} · Lamination: ${lam} · Size: ${size}`} · Qty: ${qty} · ${collectOpt.label}` });
+    add({ artworks, label: "Door Bunting Stand", href: "/catalog/door-bunting-stand", price: total, image: "/products/door-bunting-stand-hero.png", tierPrices: tierTotals, spec: { pricer: "stand", key: "door-bunting-stand", finishing, tech, lam, collect, qty }, meta: `Finishing: ${finishing}${standOnly ? "" : ` · Printing: ${tech} · Lamination: ${lam} · Size: ${size}`} · Qty: ${qty} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -225,9 +227,12 @@ export default function DoorBuntingStandProduct() {
             </>
           )}
 
+          <RemarkField value={remark} onChange={setRemark} />
+
           {/* Collect Date sits last in the form, matching the Inkjet pages.
               A bare stand ships from stock, so it skips this step. */}
           {!standOnly && (
+
           <div className="xprod-collectp">
             <h3>Collect Date</h3>
             <div className="xprod-collect-grid">

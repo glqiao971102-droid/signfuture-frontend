@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { useCart } from "@/components/CartProvider";
+import RemarkField from "@/components/RemarkField";
 import { api } from "@/lib/api";
 
 const PRODUCT_NAME = "Backpack Flag (Rectangle)";
@@ -65,6 +66,7 @@ const addWorkingDays = (days: number) => {
 export default function BackpackFlagRectangleProduct() {
   const { user } = useAuth();
   const { add } = useCart();
+  const [remark, setRemark] = useState("");
 
   const [finishing, setFinishing] = useState(FINISHING[0]);
   const [size, setSize] = useState(SIZE[0].label);
@@ -131,7 +133,7 @@ export default function BackpackFlagRectangleProduct() {
         artworks = [{ url: __up.url, name: artworkFile.name }];
       } catch { /* keep going; artwork can be re-attached later */ }
     }
-    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/backpack-flag-rectangle-hero.png", meta: `Finishing: ${finishing} · Material: ${standOnly ? "Stand only" : MATERIAL} · Size: ${size} · Qty: ${qty}${standOnly ? "" : ` · ${collectOpt.label}`}` });
+    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/backpack-flag-rectangle-hero.png", meta: `Finishing: ${finishing} · Material: ${standOnly ? "Stand only" : MATERIAL} · Size: ${size} · Qty: ${qty}${standOnly ? "" : ` · ${collectOpt.label}`} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -188,9 +190,12 @@ export default function BackpackFlagRectangleProduct() {
             {artwork && <span className="xprod-artwork-name">✓ {artwork}</span>}
           </label>
 
+          <RemarkField value={remark} onChange={setRemark} />
+
           {/* Collect Date sits last in the form, matching the Inkjet pages.
               A bare stand ships from stock, so it skips this step. */}
           {!standOnly && (
+
           <div className="xprod-collectp">
             <h3>Collect Date</h3>
             <div className="xprod-collect-grid">

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { useCart } from "@/components/CartProvider";
+import RemarkField from "@/components/RemarkField";
 import { api } from "@/lib/api";
 
 const FINISHING = ["Printing with Stand", "Printing Only", "Stand Only"];
@@ -61,6 +62,7 @@ const addWorkingDays = (days: number) => {
 export default function AluminiumAboardStand100x200Product() {
   const { user } = useAuth();
   const { add } = useCart();
+  const [remark, setRemark] = useState("");
 
   const [finishing, setFinishing] = useState(FINISHING[0]);
   const [tech, setTech] = useState(PRINT_TECH[0]);
@@ -131,7 +133,7 @@ export default function AluminiumAboardStand100x200Product() {
         artworks = [{ url: __up.url, name: artworkFile.name }];
       } catch { /* keep going; artwork can be re-attached later */ }
     }
-    add({ artworks, label: "Aluminium Aboard Stand 100cm x 200cm", href: "/catalog/aluminium-aboard-stand-100x200", price: total, image: "/products/aluminium-aboard-stand-100x200-hero.png", meta: `Finishing: ${finishing}${standOnly ? "" : ` · Material: ${MATERIAL} · Printing: ${tech} · Side: ${side} · Material Finishing: ${sideOpt.finish}`} · Qty: ${qty}${standOnly ? "" : ` · ${collectOpt.label}`}` });
+    add({ artworks, label: "Aluminium Aboard Stand 100cm x 200cm", href: "/catalog/aluminium-aboard-stand-100x200", price: total, image: "/products/aluminium-aboard-stand-100x200-hero.png", meta: `Finishing: ${finishing}${standOnly ? "" : ` · Material: ${MATERIAL} · Printing: ${tech} · Side: ${side} · Material Finishing: ${sideOpt.finish}`} · Qty: ${qty}${standOnly ? "" : ` · ${collectOpt.label}`} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -212,9 +214,12 @@ export default function AluminiumAboardStand100x200Product() {
             </>
           )}
 
+          <RemarkField value={remark} onChange={setRemark} />
+
           {/* Collect Date sits last in the form, matching the Inkjet pages.
               A bare stand ships from stock, so it skips this step. */}
           {!standOnly && (
+
           <div className="xprod-collectp">
             <h3>Collect Date</h3>
             <div className="xprod-collect-grid">

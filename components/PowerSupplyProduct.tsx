@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { useCart } from "@/components/CartProvider";
+import RemarkField from "@/components/RemarkField";
 import { tierIndex } from "@/lib/tier";
 
 const PRODUCT_NAME = "Power Supply";
@@ -22,6 +23,7 @@ const money = (v: number) => "RM " + v.toFixed(2);
 export default function PowerSupplyProduct() {
   const { user } = useAuth();
   const { add } = useCart();
+  const [remark, setRemark] = useState("");
 
   const [typeLabel, setTypeLabel] = useState(TYPES[0].label);
   const [qty, setQty] = useState(1);
@@ -50,7 +52,7 @@ export default function PowerSupplyProduct() {
       deliverable: true,
       tierPrices: tierTotals,
       noArtwork: true,
-      meta: `Material: Power Supply · Type: ${typeLabel} · Qty: ${qty}`,
+      meta: `Material: Power Supply · Type: ${typeLabel} · Qty: ${qty} · Remark: ${remark.trim() || "—"}`,
     });
     setAdded(true);
   };
@@ -82,6 +84,7 @@ export default function PowerSupplyProduct() {
               ))}
             </select>
           </div>
+          <RemarkField value={remark} onChange={setRemark} />
         </section>
 
         {/* RIGHT: two separate frames — Product Detail + Order */}

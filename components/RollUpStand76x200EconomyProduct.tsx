@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { useCart } from "@/components/CartProvider";
+import RemarkField from "@/components/RemarkField";
 import { api } from "@/lib/api";
 import { usePricingConfig } from "@/lib/usePricingConfig";
 import { tierIndex } from "@/lib/tier";
@@ -57,6 +58,7 @@ const addWorkingDays = (days: number) => {
 export default function RollUpStand76x200EconomyProduct() {
   const { user } = useAuth();
   const { add } = useCart();
+  const [remark, setRemark] = useState("");
 
   const [finishing, setFinishing] = useState(FINISHING[0]);
   const [tech, setTech] = useState(PRINT_TECH[0]);
@@ -134,7 +136,7 @@ export default function RollUpStand76x200EconomyProduct() {
         artworks = [{ url: __up.url, name: artworkFile.name }];
       } catch { /* keep going; artwork can be re-attached later */ }
     }
-    add({ artworks, label: "Roll Up Stand 76cm x 200cm (Economy)", href: "/catalog/roll-up-stand-76x200-economy", price: total, image: "/products/roll-up-stand-76x200-economy-hero.png", tierPrices: tierTotals, spec: { pricer: "stand", key: "roll-up-76x200-economy", finishing, tech, lam, collect, qty }, meta: `Material: Synthetic Paper 180 Micron · Finishing: ${finishing} · Printing: ${tech} · Lamination: ${lam} · Size: ${size} · Qty: ${qty} · ${collectOpt.label}` });
+    add({ artworks, label: "Roll Up Stand 76cm x 200cm (Economy)", href: "/catalog/roll-up-stand-76x200-economy", price: total, image: "/products/roll-up-stand-76x200-economy-hero.png", tierPrices: tierTotals, spec: { pricer: "stand", key: "roll-up-76x200-economy", finishing, tech, lam, collect, qty }, meta: `Material: Synthetic Paper 180 Micron · Finishing: ${finishing} · Printing: ${tech} · Lamination: ${lam} · Size: ${size} · Qty: ${qty} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -225,9 +227,12 @@ export default function RollUpStand76x200EconomyProduct() {
             </>
           )}
 
+          <RemarkField value={remark} onChange={setRemark} />
+
           {/* Collect Date sits last in the form, matching the Inkjet pages.
               A bare stand ships from stock, so it skips this step. */}
           {!standOnly && (
+
           <div className="xprod-collectp">
             <h3>Collect Date</h3>
             <div className="xprod-collect-grid">

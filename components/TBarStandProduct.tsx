@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { useCart } from "@/components/CartProvider";
+import RemarkField from "@/components/RemarkField";
 import { api } from "@/lib/api";
 
 const FINISHING = ["Printing with Stand", "Printing Only", "Stand Only"];
@@ -74,6 +75,7 @@ const addWorkingDays = (days: number) => {
 export default function TBarStandProduct() {
   const { user } = useAuth();
   const { add } = useCart();
+  const [remark, setRemark] = useState("");
 
   const [finishing, setFinishing] = useState(FINISHING[0]);
   const [tech, setTech] = useState(PRINT_TECH[0]);
@@ -160,7 +162,7 @@ export default function TBarStandProduct() {
         artworks = [{ url: __up.url, name: artworkFile.name }];
       } catch { /* keep going; artwork can be re-attached later */ }
     }
-    add({ artworks, label: "T Bar Stand", href: "/catalog/t-bar-stand", price: total, image: "/products/t-bar-stand-hero.png", meta: `Material: Synthetic Paper 180 Micron · Finishing: ${finishing} · Printing: ${tech} · Lamination: ${lam} · Size: ${size} · Qty: ${qty} · ${collectOpt.label}` });
+    add({ artworks, label: "T Bar Stand", href: "/catalog/t-bar-stand", price: total, image: "/products/t-bar-stand-hero.png", meta: `Material: Synthetic Paper 180 Micron · Finishing: ${finishing} · Printing: ${tech} · Lamination: ${lam} · Size: ${size} · Qty: ${qty} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -251,9 +253,12 @@ export default function TBarStandProduct() {
             </>
           )}
 
+          <RemarkField value={remark} onChange={setRemark} />
+
           {/* Collect Date sits last in the form, matching the Inkjet pages.
               A bare stand ships from stock, so it skips this step. */}
           {!standOnly && (
+
           <div className="xprod-collectp">
             <h3>Collect Date</h3>
             <div className="xprod-collect-grid">

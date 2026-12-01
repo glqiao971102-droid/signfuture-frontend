@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { useCart } from "@/components/CartProvider";
+import RemarkField from "@/components/RemarkField";
 import { api } from "@/lib/api";
 
 const FINISHING = ["Printing with Stand", "Printing with Accessories", "Stand Only"];
@@ -74,6 +75,7 @@ const addWorkingDays = (days: number) => {
 export default function PopUpBackdropStraightProduct() {
   const { user } = useAuth();
   const { add } = useCart();
+  const [remark, setRemark] = useState("");
 
   const [finishing, setFinishing] = useState(FINISHING[0]);
   const [lam, setLam] = useState(LAMINATION[0]);
@@ -144,7 +146,7 @@ export default function PopUpBackdropStraightProduct() {
         artworks = [{ url: __up.url, name: artworkFile.name }];
       } catch { /* keep going; artwork can be re-attached later */ }
     }
-    add({ artworks, label: "Pop Up Backdrop Display (Straight)", href: "/catalog/pop-up-backdrop-display-straight", price: total, image: "/products/pop-up-backdrop-straight-hero.png", meta: `Material: ${MATERIAL} · Finishing: ${finishing} · Size: ${sizeOpt.label} · Lamination: ${lam} · Qty: ${qty} · ${collectOpt.label}` });
+    add({ artworks, label: "Pop Up Backdrop Display (Straight)", href: "/catalog/pop-up-backdrop-display-straight", price: total, image: "/products/pop-up-backdrop-straight-hero.png", meta: `Material: ${MATERIAL} · Finishing: ${finishing} · Size: ${sizeOpt.label} · Lamination: ${lam} · Qty: ${qty} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -213,9 +215,12 @@ export default function PopUpBackdropStraightProduct() {
             </>
           )}
 
+          <RemarkField value={remark} onChange={setRemark} />
+
           {/* Collect Date sits last in the form, matching the Inkjet pages.
               A bare stand ships from stock, so it skips this step. */}
           {!standOnly && (
+
           <div className="xprod-collectp">
             <h3>Collect Date</h3>
             <div className="xprod-collect-grid">

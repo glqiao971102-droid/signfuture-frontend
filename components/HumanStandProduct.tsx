@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { useCart } from "@/components/CartProvider";
+import RemarkField from "@/components/RemarkField";
 import { api } from "@/lib/api";
 import { HUMAN_PRICE, HUMAN_STAND_ONLY } from "@/lib/humanStandPrices";
 
@@ -96,6 +97,7 @@ const addWorkingDays = (days: number) => {
 export default function HumanStandProduct() {
   const { user } = useAuth();
   const { add } = useCart();
+  const [remark, setRemark] = useState("");
 
   const [finishing, setFinishing] = useState(FINISHING[0]);
   const [standee, setStandee] = useState(STANDEE[0].label);
@@ -191,7 +193,7 @@ export default function HumanStandProduct() {
       href: "/catalog/human-stand",
       price: total,
       image: "/products/human-stand-hero.png",
-      meta: `Finishing: ${finishing} · Standee: ${standee}${standOnly ? "" : ` · Material: ${materialLabel} · Surface: ${surface}`} · Size: ${size} · Qty: ${qty}${standOnly ? "" : ` · ${collectOpt.label}`}`,
+      meta: `Finishing: ${finishing} · Standee: ${standee}${standOnly ? "" : ` · Material: ${materialLabel} · Surface: ${surface}`} · Size: ${size} · Qty: ${qty}${standOnly ? "" : ` · ${collectOpt.label}`} · Remark: ${remark.trim() || "—"}`,
     });
     setAdded(true);
   };
@@ -345,9 +347,12 @@ export default function HumanStandProduct() {
             </label>
           )}
 
+          <RemarkField value={remark} onChange={setRemark} />
+
           {/* Collect Date sits last in the form, matching the Inkjet pages.
               A bare stand ships from stock, so it skips this step. */}
           {!standOnly && (
+
           <div className="xprod-collectp">
             <h3>Collect Date</h3>
             <div className="xprod-collect-grid">
