@@ -1244,7 +1244,7 @@ export default function AdminOrders() {
                         })()}
                         {l.refundedAt && <div className="adm-line-opts"><span style={{ color: "#9fe6c0" }}>Refunded RM {money(l.total)}</span></div>}
                       </td>
-                      <td className="adm-num">{l.quantity}</td>
+                      <td className="adm-num">{optValue(l.options, "Qty") || l.quantity}</td>
                       <td className={`adm-num adm-mono${done ? " " : ""}`} style={done ? { textDecoration: "line-through", opacity: 0.6 } : undefined}>{money(l.total)}</td>
                       <td>
                         <select
@@ -1455,7 +1455,7 @@ export default function AdminOrders() {
                               </div>
                             )}
                           </td>
-                          <td className="adm-num">{l.quantity || "—"}</td>
+                          <td className="adm-num">{optValue(l.options, "Qty") || l.quantity || "—"}</td>
                           <td className="adm-num adm-mono">{money(l.total)}</td>
                         </tr>
                       ))}
