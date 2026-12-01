@@ -1629,6 +1629,8 @@ export type ProductionJob = {
   // Purchase-task completion for box-up add-ons ordered separately from a supplier
   // (sticker / spray / acrylic). Keyed by add-on; present = ordered (who + when).
   separateOrders?: Record<string, { at: string; by: number; byName: string }>;
+  // When the job entered its current production stage (ISO) — for time-in-stage / stuck.
+  stageSince?: string | null;
 };
 export type SeparateOrderMap = Record<string, { at: string; by: number; byName: string }>;
 export type ProductionHoliday = { id: number; day: string; label: string | null };

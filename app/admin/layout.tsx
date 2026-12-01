@@ -29,6 +29,7 @@ const NAV: NavItem[] = [
     icon: "🏭",
     section: "production",
     children: [
+      { view: "overview", label: "Production Overview", section: "production-flow" },
       { view: "flow", label: "Production Flow", section: "production-flow" },
       { view: "detail", label: "Production Detail", section: "production-detail" },
       { href: "/admin/3d-nesting", label: "3D Printer Nesting", section: "production-nesting" },
