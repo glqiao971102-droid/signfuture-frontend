@@ -25,6 +25,7 @@ const LABEL: Record<string, string> = {
   "sales-listing": "Sales Listing",
   installations: "Installations",
   visitors: "Visitors",
+  "production-overview": "Production Overview",
   "production-flow": "Production Flow (Kanban)",
   "production-schedule": "Production Schedule",
   "production-detail": "Production Detail (stats & holidays)",
@@ -33,6 +34,7 @@ const LABEL: Record<string, string> = {
 };
 // Sub-features that render under a shared group heading.
 const GROUP: Record<string, string> = {
+  "production-overview": "Production",
   "production-flow": "Production",
   "production-schedule": "Production",
   "production-detail": "Production",

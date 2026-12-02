@@ -29,7 +29,7 @@ const NAV: NavItem[] = [
     icon: "🏭",
     section: "production",
     children: [
-      { view: "overview", label: "Production Overview", section: "production-flow" },
+      { view: "overview", label: "Production Overview", section: "production-overview" },
       { view: "flow", label: "Production Flow", section: "production-flow" },
       { view: "schedule", label: "Production Schedule", section: "production-schedule" },
       { view: "detail", label: "Production Detail", section: "production-detail" },
@@ -72,7 +72,7 @@ const NAV: NavItem[] = [
 function sectionForPath(path: string): string | string[] | null {
   if (path.startsWith("/admin/orders")) return "orders";
   if (path.startsWith("/admin/3d-nesting")) return "production-nesting";
-  if (path.startsWith("/admin/production")) return ["production-flow", "production-detail", "production-schedule"];
+  if (path.startsWith("/admin/production")) return ["production-flow", "production-detail", "production-schedule", "production-overview"];
   if (path.startsWith("/admin/dropbox")) return "dropbox";
   if (path.startsWith("/admin/quotations")) return "quotations";
   if (path.startsWith("/admin/users")) return "customers";
