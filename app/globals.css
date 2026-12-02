@@ -6343,6 +6343,57 @@ button.cart-addr-choice:disabled { opacity: 0.4; cursor: not-allowed; }
 .prod-sched-updated { font-size: 12px; color: var(--muted); }
 a.prod-sched-row { text-decoration: none; }
 @media (max-width: 620px) { .prod-sched-row { grid-template-columns: 70px 1fr auto; } .prod-sched-cust, .prod-sched-stage { display: none; } }
+
+/* ===== Production Schedule page — 7-day card board ===== */
+.psch-wrap { max-width: 1480px; }
+.psch-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+.psch-titlebox { display: flex; align-items: center; gap: 14px; }
+.psch-ic { font-size: 30px; }
+.psch-titlebox h1 { margin: 0; }
+.psch-range { display: inline-flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 12px; padding: 10px 16px; font-size: 14px; font-weight: 700; cursor: pointer; }
+.psch-range:hover { border-color: var(--cyan); }
+.psch-range-caret { color: var(--muted); font-size: 13px; }
+.psch-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 14px; }
+@media (max-width: 1200px) { .psch-grid { grid-auto-flow: column; grid-auto-columns: minmax(180px, 1fr); grid-template-columns: none; overflow-x: auto; padding-bottom: 6px; } }
+.psch-col { border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; min-height: 320px; background: var(--panel); }
+.psch-col.c-gold { --acc: #e3b341; border-color: rgba(227,179,65,.5); background: linear-gradient(180deg, rgba(227,179,65,.12), rgba(227,179,65,.015)); box-shadow: 0 0 26px rgba(227,179,65,.10); }
+.psch-col.c-cyan { --acc: #35d8ff; border-color: rgba(53,216,255,.5); background: linear-gradient(180deg, rgba(53,216,255,.12), rgba(53,216,255,.015)); box-shadow: 0 0 26px rgba(53,216,255,.10); }
+.psch-col.c-violet { --acc: #a78bfa; border-color: rgba(167,139,250,.5); background: linear-gradient(180deg, rgba(167,139,250,.12), rgba(167,139,250,.015)); box-shadow: 0 0 26px rgba(167,139,250,.10); }
+.psch-col.c-blue { --acc: #5aa6ff; border-color: rgba(90,166,255,.5); background: linear-gradient(180deg, rgba(90,166,255,.12), rgba(90,166,255,.015)); box-shadow: 0 0 26px rgba(90,166,255,.10); }
+.psch-col.c-grey { --acc: #7b8aa0; border-color: rgba(123,138,160,.3); background: rgba(123,138,160,.04); }
+.psch-col.is-today { outline: 2px solid var(--acc); outline-offset: -1px; }
+.psch-col-head { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; }
+.psch-col-ic { font-size: 17px; }
+.psch-col-label { font-size: 17px; font-weight: 800; color: var(--acc); line-height: 1.1; }
+.psch-col-date { font-size: 12px; color: var(--muted); }
+.psch-col-count { margin: 2px 0 12px; }
+.psch-col-count strong { font-size: 40px; font-weight: 800; color: var(--acc); line-height: 1; font-variant-numeric: tabular-nums; }
+.psch-col-count span { font-size: 14px; color: var(--muted); font-weight: 600; }
+.psch-col-jobs { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+.psch-job { display: block; background: rgba(255,255,255,0.03); border: 1px solid var(--line-soft); border-radius: 10px; padding: 8px 10px; text-decoration: none; }
+.psch-job:hover { border-color: var(--acc); }
+.psch-job-ref { display: block; font-size: 13px; font-weight: 800; color: var(--acc); }
+.psch-job-prod { display: block; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.psch-col-empty { font-size: 12px; color: var(--muted); padding: 10px 2px; }
+.psch-more { background: rgba(255,255,255,0.04); border: 1px solid var(--line-soft); color: var(--text); border-radius: 10px; padding: 8px; font-size: 12.5px; font-weight: 700; cursor: pointer; text-align: center; }
+.psch-more:hover { border-color: var(--acc); color: var(--acc); }
+.psch-off { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: var(--muted); gap: 10px; }
+.psch-off-ic { font-size: 30px; opacity: 0.6; }
+.psch-off span { font-size: 13px; line-height: 1.5; }
+.psch-overdue { display: flex; align-items: center; gap: 18px; margin-top: 22px; border: 1px solid rgba(255,86,110,.45); background: linear-gradient(180deg, rgba(255,86,110,.10), rgba(255,86,110,.02)); border-radius: 18px; padding: 16px 20px; box-shadow: 0 0 26px rgba(255,86,110,.10); flex-wrap: wrap; }
+.psch-overdue-left { display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
+.psch-overdue-ic { width: 54px; height: 54px; border-radius: 50%; border: 2px solid rgba(255,86,110,.6); display: flex; align-items: center; justify-content: center; font-size: 26px; color: #ff566e; }
+.psch-overdue-lbl { font-size: 15px; font-weight: 800; color: #ff9aab; }
+.psch-overdue-num strong { font-size: 30px; font-weight: 800; color: #ff566e; font-variant-numeric: tabular-nums; }
+.psch-overdue-num { font-size: 13px; color: var(--muted); }
+.psch-overdue-cards { display: flex; gap: 10px; flex: 1; overflow-x: auto; min-width: 0; }
+.psch-od-card { flex: 1; min-width: 150px; display: flex; flex-direction: column; gap: 2px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,86,110,.3); border-radius: 12px; padding: 9px 12px; text-decoration: none; }
+.psch-od-card:hover { border-color: #ff566e; }
+.psch-od-ref { font-size: 13px; font-weight: 800; color: #5fd0ff; }
+.psch-od-prod { font-size: 11.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.psch-od-late { align-self: flex-start; margin-top: 3px; font-size: 10.5px; font-weight: 800; color: #ff9aab; background: rgba(255,86,110,.16); border: 1px solid rgba(255,86,110,.4); border-radius: 999px; padding: 1px 8px; }
+.psch-viewall { flex-shrink: 0; background: rgba(255,86,110,.14); border: 1px solid rgba(255,86,110,.5); color: #ff9aab; border-radius: 12px; padding: 11px 18px; font-size: 13.5px; font-weight: 800; cursor: pointer; }
+.psch-viewall:hover { background: rgba(255,86,110,.24); color: #ffd0d8; }
 /* Purchase-task panel in the job modal: the box-up's separately-ordered add-ons,
    each with who/when it was ordered + a Mark/Undo button (gold = purchase). */
 .prod-sep-box { margin: 12px 0 0; padding: 10px 12px; border: 1px solid rgba(227,179,65,0.4); border-radius: 10px; background: rgba(227,179,65,0.07); }

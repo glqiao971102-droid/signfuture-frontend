@@ -4,11 +4,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type ProductionJob } from "@/lib/api";
 
 /* ------------------------------------------------------------------ *
- * Production Schedule — a standalone page (under Production): a day-by-
- * day plan of what still needs FINISHING. An overdue backlog on top,
- * then Today and each of the next 7 days. Only jobs still in production
- * appear; each group is sorted by job number (earliest first). Live data
- * from the board; Malaysia time; due dates from the working-day engine.
+ * Production Schedule — a standalone page: a 7-day board of what still
+ * needs FINISHING, one card per day (Today + next 6 days), plus an
+ * overdue backlog bar. Only in-production jobs appear; each day is
+ * sorted by job number (earliest first). Live board data, Malaysia time,
+ * due dates from the working-day engine (Sundays carry no production).
  * ------------------------------------------------------------------ */
 
 function klToday(): string {
@@ -20,7 +20,6 @@ const DAY_MS = 86400000;
 function daysBetween(a: string, b: string): number {
   return Math.round((Date.parse(a + "T00:00:00Z") - Date.parse(b + "T00:00:00Z")) / DAY_MS);
 }
-
 function laneOf(j: ProductionJob): string {
   if (j.status === "waiting" || j.status === "pending_confirmation" || j.status === "check_file") return "check_file";
   if (j.status === "processing") {
@@ -35,26 +34,31 @@ function laneOf(j: ProductionJob): string {
   if (j.status === "delivered") return "delivered";
   return "in_progress";
 }
-// Stages where production is still happening (job not yet finished).
 const NEED = ["check_file", "in_progress", "router_3d", "qc"];
-const STAGE_LABEL: Record<string, string> = {
-  check_file: "Check File",
-  in_progress: "Job In Progress",
-  router_3d: "Router & 3D Printer",
-  qc: "QC",
-};
+const STAGE_LABEL: Record<string, string> = { check_file: "Check File", in_progress: "Job In Progress", router_3d: "Router & 3D Printer", qc: "QC" };
+const COLOR_BY_I = ["c-gold", "c-cyan", "c-violet", "c-violet", "c-blue", "c-blue", "c-cyan"];
+
+function dparts(ymd: string) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  return {
+    long: dt.toLocaleDateString("en-MY", { day: "2-digit", month: "short" }),
+    full: dt.toLocaleDateString("en-MY", { day: "2-digit", month: "short", year: "numeric" }),
+    wd3: dt.toLocaleDateString("en-MY", { weekday: "short" }),
+    dow: dt.getDay(), // 0 = Sunday
+  };
+}
 
 export default function AdminProductionSchedule() {
   const [jobs, setJobs] = useState<ProductionJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [modal, setModal] = useState<{ title: string; jobs: ProductionJob[] } | null>(null);
 
   const load = useCallback(async () => {
     try {
       const r = await api.adminProduction();
       setJobs(r.jobs);
-      setUpdatedAt(new Date());
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the schedule");
@@ -62,9 +66,7 @@ export default function AdminProductionSchedule() {
       setLoading(false);
     }
   }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
+  useEffect(() => { load(); }, [load]);
 
   const g = useMemo(() => {
     const today = klToday();
@@ -73,70 +75,125 @@ export default function AdminProductionSchedule() {
     const prod = jobs.filter((j) => NEED.includes(laneOf(j)));
     const dayStr = (n: number) => new Date(Date.parse(today + "T00:00:00Z") + n * DAY_MS).toISOString().slice(0, 10);
     const overdue = prod.filter((j) => j.dueDate && daysBetween(j.dueDate, today) < 0).sort(byRef);
-    const days = Array.from({ length: 8 }, (_, i) => ({ i, day: dayStr(i), list: prod.filter((j) => j.dueDate === dayStr(i)).sort(byRef) }));
-    return { today, overdue, days };
+    const days = Array.from({ length: 7 }, (_, i) => ({ i, day: dayStr(i), list: prod.filter((j) => j.dueDate === dayStr(i)).sort(byRef) }));
+    return { today, overdue, days, rangeEnd: dayStr(7) };
   }, [jobs]);
-
-  const parts = (ymd: string) => {
-    const [y, m, d] = ymd.split("-").map(Number);
-    const dt = new Date(y, m - 1, d);
-    return { wd: dt.toLocaleDateString("en-MY", { weekday: "long" }), dm: dt.toLocaleDateString("en-MY", { day: "2-digit", month: "short" }) };
-  };
-  const Row = ({ j }: { j: ProductionJob }) => {
-    const late = j.dueDate ? -daysBetween(j.dueDate, g.today) : 0;
-    return (
-      <a className="prod-sched-row" href="/admin/production?view=flow" title="Open the production board">
-        <strong className="prod-sched-ref">{j.jobRef}</strong>
-        <span className="prod-sched-prod">{j.productName}</span>
-        <span className="prod-sched-cust">{j.customerName ?? "—"}</span>
-        <span className="prod-sched-stage">{STAGE_LABEL[laneOf(j)] ?? laneOf(j)}</span>
-        {late > 0 && <span className="prod-sched-late">{late}d late</span>}
-      </a>
-    );
-  };
 
   if (loading) return <div className="prod-wrap"><div className="adm-card-sub">Loading the schedule…</div></div>;
   if (error) return <div className="prod-wrap"><div className="quote-empty">{error}</div></div>;
 
+  const lateOf = (j: ProductionJob) => (j.dueDate ? -daysBetween(j.dueDate, g.today) : 0);
+
   return (
-    <div className="prod-wrap prod-sched-page">
-      <div className="prod-head">
-        <div>
-          <h1>Production Schedule</h1>
-          <p className="adm-card-sub">
-            What still needs finishing — an overdue backlog on top, then today and each of the next 7 days. In-production jobs only; earliest job number first. Malaysia time.
-          </p>
+    <div className="prod-wrap psch-wrap">
+      <div className="psch-head">
+        <div className="psch-titlebox">
+          <span className="psch-ic">📅</span>
+          <div>
+            <h1>Production Schedule</h1>
+            <p className="adm-card-sub">Daily production jobs by due date (Today – Next 7 Days)</p>
+          </div>
         </div>
-        <div className="prod-head-right">
-          {updatedAt && <span className="prod-sched-updated">Updated {updatedAt.toLocaleTimeString("en-MY", { hour: "2-digit", minute: "2-digit" })}</span>}
-          <button type="button" className="prod-sched-btn" onClick={load}>↻ Refresh</button>
-        </div>
+        <button type="button" className="psch-range" onClick={load} title="Refresh">
+          📅 {dparts(g.today).long} – {dparts(g.rangeEnd).full} <span className="psch-range-caret">⟳</span>
+        </button>
+      </div>
+
+      <div className="psch-grid">
+        {g.days.map((d) => {
+          const p = dparts(d.day);
+          const sunday = p.dow === 0;
+          const label = d.i === 0 ? "Today" : d.i === 1 ? "Tomorrow" : `+${d.i} Days`;
+          const cls = sunday ? "c-grey" : COLOR_BY_I[d.i] ?? "c-blue";
+          return (
+            <div key={d.day} className={`psch-col ${cls}${d.i === 0 ? " is-today" : ""}${sunday ? " is-off" : ""}`}>
+              <div className="psch-col-head">
+                <span className="psch-col-ic">📅</span>
+                <div className="psch-col-when">
+                  <div className="psch-col-label">{label}</div>
+                  <div className="psch-col-date">{p.long} ({p.wd3})</div>
+                </div>
+              </div>
+              {sunday ? (
+                <>
+                  <div className="psch-col-count"><strong>–</strong></div>
+                  <div className="psch-off">
+                    <div className="psch-off-ic">🗓️</div>
+                    <span>No Production<br />(Sunday)</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="psch-col-count"><strong>{d.list.length}</strong> <span>Jobs</span></div>
+                  <div className="psch-col-jobs">
+                    {d.list.slice(0, 3).map((j) => (
+                      <a key={j.id} className="psch-job" href="/admin/production?view=flow" title="Open the production board">
+                        <span className="psch-job-ref">{j.jobRef}</span>
+                        <span className="psch-job-prod">{j.productName}</span>
+                      </a>
+                    ))}
+                    {d.list.length === 0 && <div className="psch-col-empty">No jobs due</div>}
+                    {d.list.length > 3 && (
+                      <button type="button" className="psch-more" onClick={() => setModal({ title: `${label} · ${p.long}`, jobs: d.list })}>
+                        + {d.list.length - 3} more
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       {g.overdue.length > 0 && (
-        <section className="prod-sched-group is-overdue">
-          <div className="prod-sched-ghead">
-            <span className="prod-sched-glabel">⚠ Overdue backlog</span>
-            <span className="prod-sched-gdate">past due, still unfinished</span>
-            <span className="prod-sched-gcount">{g.overdue.length}</span>
+        <div className="psch-overdue">
+          <div className="psch-overdue-left">
+            <div className="psch-overdue-ic">⚠</div>
+            <div>
+              <div className="psch-overdue-lbl">Overdue</div>
+              <div className="psch-overdue-num"><strong>{g.overdue.length}</strong> Jobs</div>
+            </div>
           </div>
-          <div className="prod-sched-list">{g.overdue.map((j) => <Row key={j.id} j={j} />)}</div>
-        </section>
+          <div className="psch-overdue-cards">
+            {g.overdue.slice(0, 5).map((j) => (
+              <a key={j.id} className="psch-od-card" href="/admin/production?view=flow" title="Open the production board">
+                <span className="psch-od-ref">{j.jobRef}</span>
+                <span className="psch-od-prod">{j.productName}</span>
+                <span className="psch-od-late">{lateOf(j)}d late</span>
+              </a>
+            ))}
+          </div>
+          <button type="button" className="psch-viewall" onClick={() => setModal({ title: `Overdue · ${g.overdue.length} jobs`, jobs: g.overdue })}>
+            View All {g.overdue.length} →
+          </button>
+        </div>
       )}
 
-      {g.days.map((d) => {
-        const p = parts(d.day);
-        return (
-          <section key={d.day} className={`prod-sched-group${d.i === 0 ? " is-today" : ""}`}>
-            <div className="prod-sched-ghead">
-              <span className="prod-sched-glabel">{d.i === 0 ? "Today" : d.i === 1 ? "Tomorrow" : p.wd}</span>
-              <span className="prod-sched-gdate">{p.dm}{d.i <= 1 ? ` · ${p.wd}` : ""}</span>
-              <span className="prod-sched-gcount">{d.list.length}</span>
+      {modal && (
+        <div className="prod-modal-backdrop" onClick={() => setModal(null)}>
+          <div className="prod-sched-modal" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="prod-modal-x" onClick={() => setModal(null)} aria-label="Close">×</button>
+            <h2 className="prod-sched-title">{modal.title} <span className="adm-card-sub">({modal.jobs.length})</span></h2>
+            <div className="prod-sched-group">
+              <div className="prod-sched-list">
+                {modal.jobs.map((j) => {
+                  const late = lateOf(j);
+                  return (
+                    <a key={j.id} className="prod-sched-row" href="/admin/production?view=flow" title="Open the production board">
+                      <strong className="prod-sched-ref">{j.jobRef}</strong>
+                      <span className="prod-sched-prod">{j.productName}</span>
+                      <span className="prod-sched-cust">{j.customerName ?? "—"}</span>
+                      <span className="prod-sched-stage">{STAGE_LABEL[laneOf(j)] ?? laneOf(j)}</span>
+                      {late > 0 && <span className="prod-sched-late">{late}d late</span>}
+                    </a>
+                  );
+                })}
+              </div>
             </div>
-            {d.list.length === 0 ? <div className="prod-sched-empty">No jobs due.</div> : <div className="prod-sched-list">{d.list.map((j) => <Row key={j.id} j={j} />)}</div>}
-          </section>
-        );
-      })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
