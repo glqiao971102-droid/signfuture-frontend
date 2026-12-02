@@ -6353,8 +6353,18 @@ a.prod-sched-row { text-decoration: none; }
 .psch-range { display: inline-flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 12px; padding: 10px 16px; font-size: 14px; font-weight: 700; cursor: pointer; }
 .psch-range:hover { border-color: var(--cyan); }
 .psch-range-caret { color: var(--muted); font-size: 13px; }
-.psch-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 14px; }
-@media (max-width: 1200px) { .psch-grid { grid-auto-flow: column; grid-auto-columns: minmax(180px, 1fr); grid-template-columns: none; overflow-x: auto; padding-bottom: 6px; } }
+.psch-grid { display: grid; gap: 14px; margin-bottom: 14px; }
+.psch-grid-3 { grid-template-columns: repeat(3, 1fr); }
+.psch-grid-5 { grid-template-columns: repeat(5, 1fr); }
+/* Row 2 (the +2…+6 days) holds more cards, so they come out smaller. */
+.psch-grid-5 .psch-col { min-height: 274px; padding: 12px; }
+.psch-grid-5 .psch-col-count strong { font-size: 32px; }
+.psch-grid-5 .psch-col-label { font-size: 15px; }
+.psch-grid-3 .psch-col { min-height: 344px; }
+@media (max-width: 1100px) { .psch-grid-3, .psch-grid-5 { grid-auto-flow: column; grid-auto-columns: minmax(172px, 1fr); grid-template-columns: none; overflow-x: auto; padding-bottom: 6px; } }
+/* Overdue card (row 1, first) — red theme + inline late badge. */
+.psch-col.c-red { --acc: #ff566e; border-color: rgba(255,86,110,.5); background: linear-gradient(180deg, rgba(255,86,110,.12), rgba(255,86,110,.015)); box-shadow: 0 0 26px rgba(255,86,110,.10); }
+.psch-late-inline { font-style: normal; color: #ff9aab; font-weight: 700; }
 .psch-col { border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; min-height: 320px; background: var(--panel); }
 .psch-col.c-gold { --acc: #e3b341; border-color: rgba(227,179,65,.5); background: linear-gradient(180deg, rgba(227,179,65,.12), rgba(227,179,65,.015)); box-shadow: 0 0 26px rgba(227,179,65,.10); }
 .psch-col.c-cyan { --acc: #35d8ff; border-color: rgba(53,216,255,.5); background: linear-gradient(180deg, rgba(53,216,255,.12), rgba(53,216,255,.015)); box-shadow: 0 0 26px rgba(53,216,255,.10); }

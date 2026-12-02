@@ -84,6 +84,51 @@ export default function AdminProductionSchedule() {
 
   const lateOf = (j: ProductionJob) => (j.dueDate ? -daysBetween(j.dueDate, g.today) : 0);
 
+  const renderDay = (d: { i: number; day: string; list: ProductionJob[] }) => {
+    const p = dparts(d.day);
+    const sunday = p.dow === 0;
+    const label = d.i === 0 ? "Today" : d.i === 1 ? "Tomorrow" : `+${d.i} Days`;
+    const cls = sunday ? "c-grey" : COLOR_BY_I[d.i] ?? "c-blue";
+    return (
+      <div key={d.day} className={`psch-col ${cls}${d.i === 0 ? " is-today" : ""}${sunday ? " is-off" : ""}`}>
+        <div className="psch-col-head">
+          <span className="psch-col-ic">📅</span>
+          <div className="psch-col-when">
+            <div className="psch-col-label">{label}</div>
+            <div className="psch-col-date">{p.long} ({p.wd3})</div>
+          </div>
+        </div>
+        {sunday ? (
+          <>
+            <div className="psch-col-count"><strong>–</strong></div>
+            <div className="psch-off">
+              <div className="psch-off-ic">🗓️</div>
+              <span>No Production<br />(Sunday)</span>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="psch-col-count"><strong>{d.list.length}</strong> <span>Jobs</span></div>
+            <div className="psch-col-jobs">
+              {d.list.slice(0, 3).map((j) => (
+                <a key={j.id} className="psch-job" href="/admin/production?view=flow" title="Open the production board">
+                  <span className="psch-job-ref">{j.jobRef}</span>
+                  <span className="psch-job-prod">{j.productName}</span>
+                </a>
+              ))}
+              {d.list.length === 0 && <div className="psch-col-empty">No jobs due</div>}
+              {d.list.length > 3 && (
+                <button type="button" className="psch-more" onClick={() => setModal({ title: `${label} · ${p.long}`, jobs: d.list })}>
+                  + {d.list.length - 3} more
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="prod-wrap psch-wrap">
       <div className="psch-head">
@@ -99,76 +144,39 @@ export default function AdminProductionSchedule() {
         </button>
       </div>
 
-      <div className="psch-grid">
-        {g.days.map((d) => {
-          const p = dparts(d.day);
-          const sunday = p.dow === 0;
-          const label = d.i === 0 ? "Today" : d.i === 1 ? "Tomorrow" : `+${d.i} Days`;
-          const cls = sunday ? "c-grey" : COLOR_BY_I[d.i] ?? "c-blue";
-          return (
-            <div key={d.day} className={`psch-col ${cls}${d.i === 0 ? " is-today" : ""}${sunday ? " is-off" : ""}`}>
-              <div className="psch-col-head">
-                <span className="psch-col-ic">📅</span>
-                <div className="psch-col-when">
-                  <div className="psch-col-label">{label}</div>
-                  <div className="psch-col-date">{p.long} ({p.wd3})</div>
-                </div>
-              </div>
-              {sunday ? (
-                <>
-                  <div className="psch-col-count"><strong>–</strong></div>
-                  <div className="psch-off">
-                    <div className="psch-off-ic">🗓️</div>
-                    <span>No Production<br />(Sunday)</span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="psch-col-count"><strong>{d.list.length}</strong> <span>Jobs</span></div>
-                  <div className="psch-col-jobs">
-                    {d.list.slice(0, 3).map((j) => (
-                      <a key={j.id} className="psch-job" href="/admin/production?view=flow" title="Open the production board">
-                        <span className="psch-job-ref">{j.jobRef}</span>
-                        <span className="psch-job-prod">{j.productName}</span>
-                      </a>
-                    ))}
-                    {d.list.length === 0 && <div className="psch-col-empty">No jobs due</div>}
-                    {d.list.length > 3 && (
-                      <button type="button" className="psch-more" onClick={() => setModal({ title: `${label} · ${p.long}`, jobs: d.list })}>
-                        + {d.list.length - 3} more
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {g.overdue.length > 0 && (
-        <div className="psch-overdue">
-          <div className="psch-overdue-left">
-            <div className="psch-overdue-ic">⚠</div>
-            <div>
-              <div className="psch-overdue-lbl">Overdue</div>
-              <div className="psch-overdue-num"><strong>{g.overdue.length}</strong> Jobs</div>
+      {/* Row 1 (big): Overdue + Today + Tomorrow */}
+      <div className="psch-grid psch-grid-3">
+        <div className="psch-col c-red">
+          <div className="psch-col-head">
+            <span className="psch-col-ic">⚠</span>
+            <div className="psch-col-when">
+              <div className="psch-col-label">Overdue</div>
+              <div className="psch-col-date">past due, still unfinished</div>
             </div>
           </div>
-          <div className="psch-overdue-cards">
-            {g.overdue.slice(0, 5).map((j) => (
-              <a key={j.id} className="psch-od-card" href="/admin/production?view=flow" title="Open the production board">
-                <span className="psch-od-ref">{j.jobRef}</span>
-                <span className="psch-od-prod">{j.productName}</span>
-                <span className="psch-od-late">{lateOf(j)}d late</span>
+          <div className="psch-col-count"><strong>{g.overdue.length}</strong> <span>Jobs</span></div>
+          <div className="psch-col-jobs">
+            {g.overdue.slice(0, 3).map((j) => (
+              <a key={j.id} className="psch-job" href="/admin/production?view=flow" title="Open the production board">
+                <span className="psch-job-ref">{j.jobRef}</span>
+                <span className="psch-job-prod">{j.productName} <em className="psch-late-inline">{lateOf(j)}d late</em></span>
               </a>
             ))}
+            {g.overdue.length === 0 && <div className="psch-col-empty">Nothing overdue 🎉</div>}
+            {g.overdue.length > 3 && (
+              <button type="button" className="psch-more" onClick={() => setModal({ title: `Overdue · ${g.overdue.length} jobs`, jobs: g.overdue })}>
+                View All {g.overdue.length}
+              </button>
+            )}
           </div>
-          <button type="button" className="psch-viewall" onClick={() => setModal({ title: `Overdue · ${g.overdue.length} jobs`, jobs: g.overdue })}>
-            View All {g.overdue.length} →
-          </button>
         </div>
-      )}
+        {g.days.slice(0, 2).map((d) => renderDay(d))}
+      </div>
+
+      {/* Row 2 (smaller, more of them): +2 … +6 */}
+      <div className="psch-grid psch-grid-5">
+        {g.days.slice(2).map((d) => renderDay(d))}
+      </div>
 
       {modal && (
         <div className="prod-modal-backdrop" onClick={() => setModal(null)}>
