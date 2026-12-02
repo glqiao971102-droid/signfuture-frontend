@@ -235,7 +235,6 @@ export default function AdminProduction() {
   // Which month each done column (Collected / Shipped) is viewing (YYYY-MM);
   // defaults to the current month.
   const [doneMonth, setDoneMonth] = useState<Record<string, string>>({});
-  const [scheduleOpen, setScheduleOpen] = useState(false);
   const [query, setQuery] = useState("");
   // Re-render every minute so the "due today / overdue" colours stay live.
   const [, setTick] = useState(0);
@@ -417,7 +416,6 @@ export default function AdminProduction() {
           <span className="prod-stat">{summary.active} active</span>
           <span className="prod-stat prod-stat-today">{summary.dueToday} due today</span>
           <span className="prod-stat prod-stat-over">{summary.overdue} overdue</span>
-          <button type="button" className="prod-sched-btn" onClick={() => setScheduleOpen(true)}>📅 Production Schedule</button>
           <input
             className="adm-input prod-search"
             placeholder="Search job / customer / product"
@@ -536,18 +534,6 @@ export default function AdminProduction() {
         />
       )}
 
-      {scheduleOpen && (
-        <ScheduleModal
-          jobs={jobs}
-          now={now}
-          onClose={() => setScheduleOpen(false)}
-          onOpenJob={(id) => {
-            setScheduleOpen(false);
-            setOpenSep(null);
-            setOpenJobId(id);
-          }}
-        />
-      )}
     </div>
   );
 
@@ -1282,79 +1268,6 @@ function JobModal({
             </div>
           ))}
         </div>
-      </div>
-    </div>
-  );
-}
-
-// Production Schedule: a day-by-day plan of what still needs FINISHING — an overdue
-// backlog on top, then today and the next 7 days. Only jobs still in production
-// (Check File / Job In Progress / Router & 3D / QC) appear; each group is sorted by
-// job number (earliest first). Click a job to open its card.
-function ScheduleModal({
-  jobs,
-  now,
-  onClose,
-  onOpenJob,
-}: {
-  jobs: ProductionJob[];
-  now: { today: string; hour: number };
-  onClose: () => void;
-  onOpenJob: (id: number) => void;
-}) {
-  const today = now.today;
-  const NEED = ["check_file", "in_progress", "router_3d", "qc"];
-  const byRef = (a: ProductionJob, b: ProductionJob) =>
-    a.ref.localeCompare(b.ref, undefined, { numeric: true, sensitivity: "base" }) || a.jobNo - b.jobNo;
-  const prod = jobs.filter((j) => NEED.includes(laneOf(j)));
-  const dayStr = (n: number) => new Date(Date.parse(today + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
-  const overdue = prod.filter((j) => j.dueDate && daysBetween(j.dueDate, today) < 0).sort(byRef);
-  const days = Array.from({ length: 8 }, (_, i) => ({ i, day: dayStr(i), list: prod.filter((j) => j.dueDate === dayStr(i)).sort(byRef) }));
-  const parts = (ymd: string) => {
-    const [y, m, d] = ymd.split("-").map(Number);
-    const dt = new Date(y, m - 1, d);
-    return { wd: dt.toLocaleDateString("en-MY", { weekday: "long" }), dm: dt.toLocaleDateString("en-MY", { day: "2-digit", month: "short" }) };
-  };
-  const stageOf = (j: ProductionJob) => COLUMNS.find((c) => c.key === laneOf(j))?.title ?? laneOf(j);
-  const Row = ({ j }: { j: ProductionJob }) => {
-    const late = j.dueDate ? -daysBetween(j.dueDate, today) : 0;
-    return (
-      <button type="button" className="prod-sched-row" onClick={() => onOpenJob(j.id)}>
-        <strong className="prod-sched-ref">{j.jobRef}</strong>
-        <span className="prod-sched-prod">{j.productName}</span>
-        <span className="prod-sched-cust">{j.customerName ?? "—"}</span>
-        <span className="prod-sched-stage">{stageOf(j)}</span>
-        {late > 0 && <span className="prod-sched-late">{late}d late</span>}
-      </button>
-    );
-  };
-  return (
-    <div className="prod-modal-backdrop" onClick={onClose}>
-      <div className="prod-sched-modal" onClick={(e) => e.stopPropagation()}>
-        <button type="button" className="prod-modal-x" onClick={onClose} aria-label="Close">×</button>
-        <h2 className="prod-sched-title">📅 Production Schedule</h2>
-        <p className="adm-card-sub" style={{ margin: "0 0 14px" }}>
-          What still needs finishing — overdue backlog, today, and the next 7 days. In-production jobs only; earliest job number on top.
-        </p>
-        {overdue.length > 0 && (
-          <section className="prod-sched-group is-overdue">
-            <div className="prod-sched-ghead"><span className="prod-sched-glabel">⚠ Overdue backlog</span><span className="prod-sched-gdate">past due, still unfinished</span><span className="prod-sched-gcount">{overdue.length}</span></div>
-            <div className="prod-sched-list">{overdue.map((j) => <Row key={j.id} j={j} />)}</div>
-          </section>
-        )}
-        {days.map((d) => {
-          const p = parts(d.day);
-          return (
-            <section key={d.day} className={`prod-sched-group${d.i === 0 ? " is-today" : ""}`}>
-              <div className="prod-sched-ghead">
-                <span className="prod-sched-glabel">{d.i === 0 ? "Today" : d.i === 1 ? "Tomorrow" : p.wd}</span>
-                <span className="prod-sched-gdate">{p.dm}{d.i <= 1 ? ` · ${p.wd}` : ""}</span>
-                <span className="prod-sched-gcount">{d.list.length}</span>
-              </div>
-              {d.list.length === 0 ? <div className="prod-sched-empty">No jobs due.</div> : <div className="prod-sched-list">{d.list.map((j) => <Row key={j.id} j={j} />)}</div>}
-            </section>
-          );
-        })}
       </div>
     </div>
   );
