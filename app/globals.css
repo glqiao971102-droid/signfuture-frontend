@@ -6357,15 +6357,15 @@ a.prod-sched-row { text-decoration: none; }
 .psch-grid-3 { grid-template-columns: repeat(3, 1fr); }
 .psch-grid-5 { grid-template-columns: repeat(5, 1fr); }
 /* Row 2 (the +2…+6 days) holds more cards, so they come out smaller. */
-.psch-grid-5 .psch-col { min-height: 274px; padding: 12px; }
+.psch-grid-5 .psch-col { height: 384px; padding: 12px; }
 .psch-grid-5 .psch-col-count strong { font-size: 32px; }
 .psch-grid-5 .psch-col-label { font-size: 15px; }
-.psch-grid-3 .psch-col { min-height: 344px; }
+.psch-grid-3 .psch-col { height: 444px; }
 @media (max-width: 1100px) { .psch-grid-3, .psch-grid-5 { grid-auto-flow: column; grid-auto-columns: minmax(172px, 1fr); grid-template-columns: none; overflow-x: auto; padding-bottom: 6px; } }
 /* Overdue card (row 1, first) — red theme + inline late badge. */
 .psch-col.c-red { --acc: #ff566e; border-color: rgba(255,86,110,.5); background: linear-gradient(180deg, rgba(255,86,110,.12), rgba(255,86,110,.015)); box-shadow: 0 0 26px rgba(255,86,110,.10); }
 .psch-late-inline { font-style: normal; color: #ff9aab; font-weight: 700; }
-.psch-col { border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; min-height: 320px; background: var(--panel); }
+.psch-col { border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; min-height: 0; background: var(--panel); overflow: hidden; }
 .psch-col.c-gold { --acc: #e3b341; border-color: rgba(227,179,65,.5); background: linear-gradient(180deg, rgba(227,179,65,.12), rgba(227,179,65,.015)); box-shadow: 0 0 26px rgba(227,179,65,.10); }
 .psch-col.c-cyan { --acc: #35d8ff; border-color: rgba(53,216,255,.5); background: linear-gradient(180deg, rgba(53,216,255,.12), rgba(53,216,255,.015)); box-shadow: 0 0 26px rgba(53,216,255,.10); }
 .psch-col.c-violet { --acc: #a78bfa; border-color: rgba(167,139,250,.5); background: linear-gradient(180deg, rgba(167,139,250,.12), rgba(167,139,250,.015)); box-shadow: 0 0 26px rgba(167,139,250,.10); }
@@ -6376,10 +6376,18 @@ a.prod-sched-row { text-decoration: none; }
 .psch-col-ic { font-size: 17px; }
 .psch-col-label { font-size: 17px; font-weight: 800; color: var(--acc); line-height: 1.1; }
 .psch-col-date { font-size: 12px; color: var(--muted); }
-.psch-col-count { margin: 2px 0 12px; }
+.psch-col-count { margin: 2px 0 8px; }
+.psch-col-stats { display: flex; gap: 7px; margin-bottom: 10px; flex-wrap: wrap; }
+.psch-stat { font-size: 10.5px; border-radius: 999px; padding: 2px 9px; border: 1px solid var(--line-soft); background: rgba(255,255,255,0.04); color: var(--muted); white-space: nowrap; }
+.psch-stat b { font-weight: 800; }
+.psch-stat-3d { color: #9fe3ff; border-color: rgba(53,216,255,.3); background: rgba(53,216,255,.08); }
+.psch-stat-out { color: #f0c758; border-color: rgba(227,179,65,.3); background: rgba(227,179,65,.08); }
 .psch-col-count strong { font-size: 40px; font-weight: 800; color: var(--acc); line-height: 1; font-variant-numeric: tabular-nums; }
 .psch-col-count span { font-size: 14px; color: var(--muted); font-weight: 600; }
-.psch-col-jobs { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+.psch-col-jobs { display: flex; flex-direction: column; gap: 8px; flex: 1; overflow-y: auto; min-height: 0; padding-right: 2px; }
+.psch-col-jobs::-webkit-scrollbar { width: 7px; }
+.psch-col-jobs::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 4px; }
+.psch-col-jobs::-webkit-scrollbar-track { background: transparent; }
 .psch-job { display: block; background: rgba(255,255,255,0.03); border: 1px solid var(--line-soft); border-radius: 10px; padding: 8px 10px; text-decoration: none; }
 .psch-job:hover { border-color: var(--acc); }
 .psch-job-ref { display: block; font-size: 13px; font-weight: 800; color: var(--acc); }

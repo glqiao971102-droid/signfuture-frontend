@@ -1,14 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type ProductionJob } from "@/lib/api";
+import { api, type ProductionJob, type ProductionHoliday } from "@/lib/api";
 
 /* ------------------------------------------------------------------ *
- * Production Schedule — a standalone page: a 7-day board of what still
- * needs FINISHING, one card per day (Today + next 6 days), plus an
- * overdue backlog bar. Only in-production jobs appear; each day is
- * sorted by job number (earliest first). Live board data, Malaysia time,
- * due dates from the working-day engine (Sundays carry no production).
+ * Production Schedule — a standalone page. Row 1: three big cards
+ * (Overdue, Today, Tomorrow). Row 2: five smaller cards (+2 … +6).
+ * Each card shows a Total / 3D Printer / Outsource breakdown and a
+ * SCROLLABLE list of every job due that day. Sundays and public holidays
+ * carry no production and show that instead. Live board data, Malaysia
+ * time, due dates from the working-day + holiday engine.
  * ------------------------------------------------------------------ */
 
 function klToday(): string {
@@ -38,27 +39,39 @@ const NEED = ["check_file", "in_progress", "router_3d", "qc"];
 const STAGE_LABEL: Record<string, string> = { check_file: "Check File", in_progress: "Job In Progress", router_3d: "Router & 3D Printer", qc: "QC" };
 const COLOR_BY_I = ["c-gold", "c-cyan", "c-violet", "c-violet", "c-blue", "c-blue", "c-cyan"];
 
+// A 3D-printer job (3D LED Box Up).
+const is3D = (j: ProductionJob) => /box up|box-up|3d printer/i.test(j.productName || "");
+const optText = (j: ProductionJob) => `${j.productName ?? ""} ${(j.options ?? []).map((o) => o.value).join(" ")}`;
+// A job we make in-house (not outsourced): 3D box-up, neon, plain die-cut PVC foamboard.
+function isInHouse(j: ProductionJob): boolean {
+  const n = (j.productName || "").toLowerCase();
+  if (/box up|box-up|3d printer/.test(n)) return true;
+  if (n.includes("neon")) return true;
+  if (/pvc foamboard|foam board/.test(n)) return !(j.options ?? []).some((o) => /uv\s*print/i.test(o.value));
+  return false;
+}
+// A box-up with an add-on ordered separately from a supplier (sticker / spray / acrylic).
+const hasAddon = (j: ProductionJob) => is3D(j) && /uv\s*print|2k\s*spray|10\s*mm\s*clear\s*acrylic/i.test(optText(j));
+// Needs outsourcing: a non-in-house product, or a box-up with an outsource add-on.
+const isOutsource = (j: ProductionJob) => !isInHouse(j) || hasAddon(j);
+
 function dparts(ymd: string) {
   const [y, m, d] = ymd.split("-").map(Number);
   const dt = new Date(y, m - 1, d);
-  return {
-    long: dt.toLocaleDateString("en-MY", { day: "2-digit", month: "short" }),
-    full: dt.toLocaleDateString("en-MY", { day: "2-digit", month: "short", year: "numeric" }),
-    wd3: dt.toLocaleDateString("en-MY", { weekday: "short" }),
-    dow: dt.getDay(), // 0 = Sunday
-  };
+  return { long: dt.toLocaleDateString("en-MY", { day: "2-digit", month: "short" }), full: dt.toLocaleDateString("en-MY", { day: "2-digit", month: "short", year: "numeric" }), wd3: dt.toLocaleDateString("en-MY", { weekday: "short" }), dow: dt.getDay() };
 }
 
 export default function AdminProductionSchedule() {
   const [jobs, setJobs] = useState<ProductionJob[]>([]);
+  const [holidays, setHolidays] = useState<ProductionHoliday[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [modal, setModal] = useState<{ title: string; jobs: ProductionJob[] } | null>(null);
 
   const load = useCallback(async () => {
     try {
       const r = await api.adminProduction();
       setJobs(r.jobs);
+      setHolidays(r.holidays ?? []);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the schedule");
@@ -68,10 +81,15 @@ export default function AdminProductionSchedule() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
+  const holidayByDay = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const h of holidays) m.set(h.day, h.label || "Public Holiday");
+    return m;
+  }, [holidays]);
+
   const g = useMemo(() => {
     const today = klToday();
-    const byRef = (a: ProductionJob, b: ProductionJob) =>
-      a.ref.localeCompare(b.ref, undefined, { numeric: true, sensitivity: "base" }) || a.jobNo - b.jobNo;
+    const byRef = (a: ProductionJob, b: ProductionJob) => a.ref.localeCompare(b.ref, undefined, { numeric: true, sensitivity: "base" }) || a.jobNo - b.jobNo;
     const prod = jobs.filter((j) => NEED.includes(laneOf(j)));
     const dayStr = (n: number) => new Date(Date.parse(today + "T00:00:00Z") + n * DAY_MS).toISOString().slice(0, 10);
     const overdue = prod.filter((j) => j.dueDate && daysBetween(j.dueDate, today) < 0).sort(byRef);
@@ -83,14 +101,28 @@ export default function AdminProductionSchedule() {
   if (error) return <div className="prod-wrap"><div className="quote-empty">{error}</div></div>;
 
   const lateOf = (j: ProductionJob) => (j.dueDate ? -daysBetween(j.dueDate, g.today) : 0);
+  const Stats = ({ list }: { list: ProductionJob[] }) => (
+    <div className="psch-col-stats">
+      <span className="psch-stat psch-stat-3d">{list.filter(is3D).length} <b>3D Printer</b></span>
+      <span className="psch-stat psch-stat-out">{list.filter(isOutsource).length} <b>Outsource</b></span>
+    </div>
+  );
+  const JobRow = ({ j, showLate }: { j: ProductionJob; showLate?: boolean }) => (
+    <a className="psch-job" href="/admin/production?view=flow" title="Open the production board">
+      <span className="psch-job-ref">{j.jobRef}</span>
+      <span className="psch-job-prod">{j.productName}{showLate && <em className="psch-late-inline"> {lateOf(j)}d late</em>}</span>
+    </a>
+  );
 
   const renderDay = (d: { i: number; day: string; list: ProductionJob[] }) => {
     const p = dparts(d.day);
     const sunday = p.dow === 0;
+    const holiday = holidayByDay.get(d.day);
+    const off = holiday || (sunday ? "No Production\n(Sunday)" : null);
     const label = d.i === 0 ? "Today" : d.i === 1 ? "Tomorrow" : `+${d.i} Days`;
-    const cls = sunday ? "c-grey" : COLOR_BY_I[d.i] ?? "c-blue";
+    const cls = off ? "c-grey" : COLOR_BY_I[d.i] ?? "c-blue";
     return (
-      <div key={d.day} className={`psch-col ${cls}${d.i === 0 ? " is-today" : ""}${sunday ? " is-off" : ""}`}>
+      <div key={d.day} className={`psch-col ${cls}${d.i === 0 ? " is-today" : ""}${off ? " is-off" : ""}`}>
         <div className="psch-col-head">
           <span className="psch-col-ic">📅</span>
           <div className="psch-col-when">
@@ -98,30 +130,20 @@ export default function AdminProductionSchedule() {
             <div className="psch-col-date">{p.long} ({p.wd3})</div>
           </div>
         </div>
-        {sunday ? (
+        {off ? (
           <>
             <div className="psch-col-count"><strong>–</strong></div>
             <div className="psch-off">
-              <div className="psch-off-ic">🗓️</div>
-              <span>No Production<br />(Sunday)</span>
+              <div className="psch-off-ic">{holiday ? "🎉" : "🗓️"}</div>
+              {holiday ? (<span><b>Public Holiday</b><br />{holiday}</span>) : (<span>No Production<br />(Sunday)</span>)}
             </div>
           </>
         ) : (
           <>
             <div className="psch-col-count"><strong>{d.list.length}</strong> <span>Jobs</span></div>
+            <Stats list={d.list} />
             <div className="psch-col-jobs">
-              {d.list.slice(0, 3).map((j) => (
-                <a key={j.id} className="psch-job" href="/admin/production?view=flow" title="Open the production board">
-                  <span className="psch-job-ref">{j.jobRef}</span>
-                  <span className="psch-job-prod">{j.productName}</span>
-                </a>
-              ))}
-              {d.list.length === 0 && <div className="psch-col-empty">No jobs due</div>}
-              {d.list.length > 3 && (
-                <button type="button" className="psch-more" onClick={() => setModal({ title: `${label} · ${p.long}`, jobs: d.list })}>
-                  + {d.list.length - 3} more
-                </button>
-              )}
+              {d.list.length === 0 ? <div className="psch-col-empty">No jobs due</div> : d.list.map((j) => <JobRow key={j.id} j={j} />)}
             </div>
           </>
         )}
@@ -155,19 +177,9 @@ export default function AdminProductionSchedule() {
             </div>
           </div>
           <div className="psch-col-count"><strong>{g.overdue.length}</strong> <span>Jobs</span></div>
+          <Stats list={g.overdue} />
           <div className="psch-col-jobs">
-            {g.overdue.slice(0, 3).map((j) => (
-              <a key={j.id} className="psch-job" href="/admin/production?view=flow" title="Open the production board">
-                <span className="psch-job-ref">{j.jobRef}</span>
-                <span className="psch-job-prod">{j.productName} <em className="psch-late-inline">{lateOf(j)}d late</em></span>
-              </a>
-            ))}
-            {g.overdue.length === 0 && <div className="psch-col-empty">Nothing overdue 🎉</div>}
-            {g.overdue.length > 3 && (
-              <button type="button" className="psch-more" onClick={() => setModal({ title: `Overdue · ${g.overdue.length} jobs`, jobs: g.overdue })}>
-                View All {g.overdue.length}
-              </button>
-            )}
+            {g.overdue.length === 0 ? <div className="psch-col-empty">Nothing overdue 🎉</div> : g.overdue.map((j) => <JobRow key={j.id} j={j} showLate />)}
           </div>
         </div>
         {g.days.slice(0, 2).map((d) => renderDay(d))}
@@ -177,31 +189,6 @@ export default function AdminProductionSchedule() {
       <div className="psch-grid psch-grid-5">
         {g.days.slice(2).map((d) => renderDay(d))}
       </div>
-
-      {modal && (
-        <div className="prod-modal-backdrop" onClick={() => setModal(null)}>
-          <div className="prod-sched-modal" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="prod-modal-x" onClick={() => setModal(null)} aria-label="Close">×</button>
-            <h2 className="prod-sched-title">{modal.title} <span className="adm-card-sub">({modal.jobs.length})</span></h2>
-            <div className="prod-sched-group">
-              <div className="prod-sched-list">
-                {modal.jobs.map((j) => {
-                  const late = lateOf(j);
-                  return (
-                    <a key={j.id} className="prod-sched-row" href="/admin/production?view=flow" title="Open the production board">
-                      <strong className="prod-sched-ref">{j.jobRef}</strong>
-                      <span className="prod-sched-prod">{j.productName}</span>
-                      <span className="prod-sched-cust">{j.customerName ?? "—"}</span>
-                      <span className="prod-sched-stage">{STAGE_LABEL[laneOf(j)] ?? laneOf(j)}</span>
-                      {late > 0 && <span className="prod-sched-late">{late}d late</span>}
-                    </a>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
