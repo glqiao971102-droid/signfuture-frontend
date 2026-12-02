@@ -6,7 +6,8 @@ import { api, type ProductionJob, type ProductionHoliday } from "@/lib/api";
 /* ------------------------------------------------------------------ *
  * Production Schedule — a standalone page. Row 1: three big cards
  * (Overdue, Today, Tomorrow). Row 2: five smaller cards (+2 … +6).
- * Each card shows a Total / 3D Printer / Outsource breakdown and a
+ * Each card shows a Total plus a 3D Printer / Neon / PVC Foam / Outsource
+ * breakdown (one category per job, everything else = Outsource) and a
  * SCROLLABLE list of every job due that day. Sundays and public holidays
  * carry no production and show that instead. Live board data, Malaysia
  * time, due dates from the working-day + holiday engine.
@@ -39,21 +40,21 @@ const NEED = ["check_file", "in_progress", "router_3d", "qc"];
 const STAGE_LABEL: Record<string, string> = { check_file: "Check File", in_progress: "Job In Progress", router_3d: "Router & 3D Printer", qc: "QC" };
 const COLOR_BY_I = ["c-gold", "c-cyan", "c-violet", "c-violet", "c-blue", "c-blue", "c-cyan"];
 
-// A 3D-printer job (3D LED Box Up).
-const is3D = (j: ProductionJob) => /box up|box-up|3d printer/i.test(j.productName || "");
-const optText = (j: ProductionJob) => `${j.productName ?? ""} ${(j.options ?? []).map((o) => o.value).join(" ")}`;
-// A job we make in-house (not outsourced): 3D box-up, neon, plain die-cut PVC foamboard.
-function isInHouse(j: ProductionJob): boolean {
+// Per-card product categories: 3D Printer (3D LED Box Up), Neon and PVC Foamboard
+// are counted on their own; EVERYTHING ELSE counts as Outsource. One category per job.
+const CATS = [
+  { key: "3d", label: "3D Printer", cls: "psch-stat-3d" },
+  { key: "neon", label: "Neon", cls: "psch-stat-neon" },
+  { key: "pvc", label: "PVC Foam", cls: "psch-stat-pvc" },
+  { key: "out", label: "Outsource", cls: "psch-stat-out" },
+] as const;
+function catOf(j: ProductionJob): string {
   const n = (j.productName || "").toLowerCase();
-  if (/box up|box-up|3d printer/.test(n)) return true;
-  if (n.includes("neon")) return true;
-  if (/pvc foamboard|foam board/.test(n)) return !(j.options ?? []).some((o) => /uv\s*print/i.test(o.value));
-  return false;
+  if (/box up|box-up|3d printer/.test(n)) return "3d";
+  if (n.includes("neon")) return "neon";
+  if (/pvc foamboard|foam board/.test(n)) return "pvc";
+  return "out";
 }
-// A box-up with an add-on ordered separately from a supplier (sticker / spray / acrylic).
-const hasAddon = (j: ProductionJob) => is3D(j) && /uv\s*print|2k\s*spray|10\s*mm\s*clear\s*acrylic/i.test(optText(j));
-// Needs outsourcing: a non-in-house product, or a box-up with an outsource add-on.
-const isOutsource = (j: ProductionJob) => !isInHouse(j) || hasAddon(j);
 
 function dparts(ymd: string) {
   const [y, m, d] = ymd.split("-").map(Number);
@@ -101,12 +102,20 @@ export default function AdminProductionSchedule() {
   if (error) return <div className="prod-wrap"><div className="quote-empty">{error}</div></div>;
 
   const lateOf = (j: ProductionJob) => (j.dueDate ? -daysBetween(j.dueDate, g.today) : 0);
-  const Stats = ({ list }: { list: ProductionJob[] }) => (
-    <div className="psch-col-stats">
-      <span className="psch-stat psch-stat-3d">{list.filter(is3D).length} <b>3D Printer</b></span>
-      <span className="psch-stat psch-stat-out">{list.filter(isOutsource).length} <b>Outsource</b></span>
-    </div>
-  );
+  const Stats = ({ list }: { list: ProductionJob[] }) => {
+    if (!list.length) return null;
+    const counts: Record<string, number> = { "3d": 0, neon: 0, pvc: 0, out: 0 };
+    for (const j of list) counts[catOf(j)]++;
+    const shown = CATS.filter((c) => counts[c.key] > 0);
+    if (!shown.length) return null;
+    return (
+      <div className="psch-col-stats">
+        {shown.map((c) => (
+          <span key={c.key} className={`psch-stat ${c.cls}`}>{counts[c.key]} <b>{c.label}</b></span>
+        ))}
+      </div>
+    );
+  };
   const JobRow = ({ j, showLate }: { j: ProductionJob; showLate?: boolean }) => (
     <a className="psch-job" href="/admin/production?view=flow" title="Open the production board">
       <span className="psch-job-ref">{j.jobRef}</span>
