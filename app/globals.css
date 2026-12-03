@@ -6378,8 +6378,14 @@ a.prod-sched-row { text-decoration: none; }
 .psch-col-date { font-size: 12px; color: var(--muted); }
 .psch-col-count { margin: 2px 0 8px; }
 .psch-col-stats { display: flex; gap: 7px; margin-bottom: 10px; flex-wrap: wrap; }
-.psch-stat { font-size: 10.5px; border-radius: 999px; padding: 2px 9px; border: 1px solid var(--line-soft); background: rgba(255,255,255,0.04); color: var(--muted); white-space: nowrap; }
+.psch-stat { font: inherit; font-size: 10.5px; border-radius: 999px; padding: 2px 9px; border: 1px solid var(--line-soft); background: rgba(255,255,255,0.04); color: var(--muted); white-space: nowrap; cursor: pointer; -webkit-appearance: none; appearance: none; transition: filter .12s ease, opacity .12s ease, box-shadow .12s ease, transform .06s ease; }
 .psch-stat b { font-weight: 800; }
+.psch-stat:hover { filter: brightness(1.25); }
+.psch-stat:active { transform: translateY(1px); }
+.psch-stat.is-active { box-shadow: 0 0 0 1px currentColor, 0 0 10px -2px currentColor; filter: brightness(1.3); }
+.psch-stat.is-dim { opacity: .4; }
+.psch-stat.is-dim:hover { opacity: .72; }
+.psch-stat-all { color: var(--text); border-color: var(--line-soft); background: rgba(255,255,255,0.08); }
 .psch-stat-3d { color: #9fe3ff; border-color: rgba(53,216,255,.3); background: rgba(53,216,255,.08); }
 .psch-stat-neon { color: #ff9ad8; border-color: rgba(255,110,196,.32); background: rgba(255,110,196,.09); }
 .psch-stat-pvc { color: #8fe6b0; border-color: rgba(70,214,131,.3); background: rgba(70,214,131,.08); }

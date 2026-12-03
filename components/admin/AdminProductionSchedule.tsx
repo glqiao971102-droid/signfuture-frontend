@@ -67,6 +67,10 @@ export default function AdminProductionSchedule() {
   const [holidays, setHolidays] = useState<ProductionHoliday[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Per-card category filter: card id ("overdue" or a YYYY-MM-DD day) -> category key, or null for "all".
+  const [filter, setFilter] = useState<Record<string, string | null>>({});
+  const toggleFilter = (cardId: string, key: string) =>
+    setFilter((f) => ({ ...f, [cardId]: f[cardId] === key ? null : key }));
 
   const load = useCallback(async () => {
     try {
@@ -102,17 +106,46 @@ export default function AdminProductionSchedule() {
   if (error) return <div className="prod-wrap"><div className="quote-empty">{error}</div></div>;
 
   const lateOf = (j: ProductionJob) => (j.dueDate ? -daysBetween(j.dueDate, g.today) : 0);
-  const Stats = ({ list }: { list: ProductionJob[] }) => {
+  // Jobs shown in a card after its active category filter (if any) is applied.
+  const visible = (list: ProductionJob[], cardId: string) => {
+    const active = filter[cardId];
+    return active ? list.filter((j) => catOf(j) === active) : list;
+  };
+  const Stats = ({ list, cardId }: { list: ProductionJob[]; cardId: string }) => {
     if (!list.length) return null;
     const counts: Record<string, number> = { "3d": 0, neon: 0, pvc: 0, out: 0 };
     for (const j of list) counts[catOf(j)]++;
     const shown = CATS.filter((c) => counts[c.key] > 0);
     if (!shown.length) return null;
+    const active = filter[cardId] ?? null;
+    const showAll = shown.length >= 2;
     return (
       <div className="psch-col-stats">
-        {shown.map((c) => (
-          <span key={c.key} className={`psch-stat ${c.cls}`}>{counts[c.key]} <b>{c.label}</b></span>
-        ))}
+        {showAll && (
+          <button
+            type="button"
+            className={`psch-stat psch-stat-all${active === null ? " is-active" : ""}`}
+            onClick={() => setFilter((f) => ({ ...f, [cardId]: null }))}
+            title={active === null ? "Showing all" : "Show all"}
+          >
+            {list.length} <b>All</b>
+          </button>
+        )}
+        {shown.map((c) => {
+          const on = active === c.key;
+          const dim = active != null && !on;
+          return (
+            <button
+              type="button"
+              key={c.key}
+              className={`psch-stat ${c.cls}${on ? " is-active" : ""}${dim ? " is-dim" : ""}`}
+              onClick={() => toggleFilter(cardId, c.key)}
+              title={on ? `Showing only ${c.label} — click to show all` : `Show only ${c.label}`}
+            >
+              {counts[c.key]} <b>{c.label}</b>
+            </button>
+          );
+        })}
       </div>
     );
   };
@@ -150,9 +183,14 @@ export default function AdminProductionSchedule() {
         ) : (
           <>
             <div className="psch-col-count"><strong>{d.list.length}</strong> <span>Jobs</span></div>
-            <Stats list={d.list} />
+            <Stats list={d.list} cardId={d.day} />
             <div className="psch-col-jobs">
-              {d.list.length === 0 ? <div className="psch-col-empty">No jobs due</div> : d.list.map((j) => <JobRow key={j.id} j={j} />)}
+              {(() => {
+                if (d.list.length === 0) return <div className="psch-col-empty">No jobs due</div>;
+                const vis = visible(d.list, d.day);
+                if (vis.length === 0) return <div className="psch-col-empty">No jobs in this category</div>;
+                return vis.map((j) => <JobRow key={j.id} j={j} />);
+              })()}
             </div>
           </>
         )}
@@ -186,9 +224,14 @@ export default function AdminProductionSchedule() {
             </div>
           </div>
           <div className="psch-col-count"><strong>{g.overdue.length}</strong> <span>Jobs</span></div>
-          <Stats list={g.overdue} />
+          <Stats list={g.overdue} cardId="overdue" />
           <div className="psch-col-jobs">
-            {g.overdue.length === 0 ? <div className="psch-col-empty">Nothing overdue 🎉</div> : g.overdue.map((j) => <JobRow key={j.id} j={j} showLate />)}
+            {(() => {
+              if (g.overdue.length === 0) return <div className="psch-col-empty">Nothing overdue 🎉</div>;
+              const vis = visible(g.overdue, "overdue");
+              if (vis.length === 0) return <div className="psch-col-empty">No jobs in this category</div>;
+              return vis.map((j) => <JobRow key={j.id} j={j} showLate />);
+            })()}
           </div>
         </div>
         {g.days.slice(0, 2).map((d) => renderDay(d))}
