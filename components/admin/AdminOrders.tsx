@@ -1219,6 +1219,14 @@ export default function AdminOrders() {
                             })}
                           </div>
                         )}
+                        {l.specialFinishing && l.specialFinishing.length > 0 && (
+                          <div className="adm-special-finishing">
+                            <span className="adm-special-finishing-h">⚠ Special Finishing</span>
+                            {l.specialFinishing.map((s, si) => (
+                              <span key={si} className="adm-special-finishing-row">{s}</span>
+                            ))}
+                          </div>
+                        )}
                         {(() => {
                           // Show every file on the line — e.g. the 3D wording
                           // artwork AND the optional Draft Paper — each downloadable.

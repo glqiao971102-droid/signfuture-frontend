@@ -1712,7 +1712,7 @@ export type NativeOrderDetail = {
   placedByAgent?: boolean;
   agentLabel?: string | null;
   date: string | null;
-  lines: { id: number; name: string; quantity: number; total: number; options: { label: string; value: string }[]; artworkUrl: string | null; artworks?: { url: string; name?: string }[]; status: string; statusLabel: string; refundedAt: string | null; deliveryNote?: string | null; nestingSummary?: NestingSummary | null }[];
+  lines: { id: number; name: string; quantity: number; total: number; options: { label: string; value: string }[]; specialFinishing?: string[]; artworkUrl: string | null; artworks?: { url: string; name?: string }[]; status: string; statusLabel: string; refundedAt: string | null; deliveryNote?: string | null; nestingSummary?: NestingSummary | null }[];
   history: { to: string; date: string | null; from?: string | null; note?: string | null; by?: string | null }[];
   dropbox?: {
     status: "synced" | "failed" | "pending";
