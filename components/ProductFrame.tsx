@@ -18,11 +18,30 @@ function sanitizeBoxupRecords(raw: unknown): BoxupRecord[] | undefined {
     if (!b) continue;
     const xIn = Number(b.xIn), yIn = Number(b.yIn), wIn = Number(b.wIn), hIn = Number(b.hIn);
     if (![xIn, yIn, wIn, hIn].every(Number.isFinite) || wIn <= 0 || hIn <= 0) continue;
-    const rec = r as { finishing?: unknown; color?: unknown };
+    const rec = r as { finishing?: unknown; color?: unknown; label?: unknown; finishingCustom?: unknown; buildUp?: unknown };
+    // Per-letter Special Finishing (Side Finishing Option 2/3 Extrusion build-up,
+    // the letter's label, and the finishing-override flag) MUST survive into the
+    // cart/order — otherwise the Job Order PDF shows the artboard default instead
+    // of each special letter's chosen colour + layer diagram.
+    let buildUp: { mm: number; color: string }[] | undefined;
+    if (Array.isArray(rec.buildUp)) {
+      const segs: { mm: number; color: string }[] = [];
+      for (const s of rec.buildUp) {
+        const seg = (s ?? {}) as { mm?: unknown; color?: unknown };
+        const color = typeof seg.color === "string" ? seg.color.slice(0, 40) : "";
+        if (!color) continue;
+        const mm = Number(seg.mm);
+        segs.push({ mm: Number.isFinite(mm) && mm > 0 ? mm : 1, color });
+      }
+      if (segs.length) buildUp = segs;
+    }
     out.push({
       bbox: { xIn, yIn, wIn, hIn },
       finishing: typeof rec.finishing === "string" ? rec.finishing.slice(0, 60) : undefined,
       color: typeof rec.color === "string" ? rec.color.slice(0, 40) : undefined,
+      label: typeof rec.label === "string" ? rec.label.slice(0, 120) : undefined,
+      finishingCustom: typeof rec.finishingCustom === "boolean" ? rec.finishingCustom : undefined,
+      buildUp,
     });
   }
   return out.length ? out : undefined;

@@ -43,6 +43,13 @@ export type BoxupRecord = {
   bbox: { xIn: number; yIn: number; wIn: number; hIn: number };
   finishing?: string;
   color?: string;
+  /** Per-letter Special Finishing: the letter's name (e.g. "Letter 3"), whether
+   *  its surface finishing was overridden, and its own 3D-filament layer build-up
+   *  (Side Finishing Option 2/3 Extrusion). These must survive into the cart +
+   *  order so the Job Order PDF can show each special letter's colour + diagram. */
+  label?: string;
+  finishingCustom?: boolean;
+  buildUp?: { mm: number; color: string }[];
 };
 
 type AddInput = { label: string; href: string; price?: number; image?: string; meta?: string; deliverable?: boolean; tierPrices?: number[]; spec?: Record<string, unknown>; artworks?: { url: string; name: string }[]; noArtwork?: boolean; requiresConfirmation?: boolean; boxupRecords?: BoxupRecord[] };
