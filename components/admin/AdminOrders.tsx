@@ -992,7 +992,13 @@ export default function AdminOrders() {
               )}
               <div><span className="adm-key-label">Total</span>RM {money(nativeDetail.total)}</div>
               <div><span className="adm-key-label">Payment</span>{nativeDetail.paymentMethod}{nativeDetail.paidAt ? " (paid)" : ""}</div>
-              <div><span className="adm-key-label">Delivery</span>{nativeDetail.deliveryMethod ?? "—"}</div>
+              <div><span className="adm-key-label">Delivery</span>
+                {(() => {
+                  const dm = nativeDetail.deliveryMethod ?? "—";
+                  const isDel = /deliver/i.test(dm);
+                  return <span style={isDel ? { color: "var(--cyan)", fontWeight: 700 } : undefined}>{isDel ? "🚚 " : ""}{dm}</span>;
+                })()}
+              </div>
               <div><span className="adm-key-label">Collect</span>
                 {nativeDetail.lines.map((l, i) => {
                   const wd = workingDaysOf(l.options, nativeDetail.date);
@@ -1010,6 +1016,34 @@ export default function AdminOrders() {
                 </div>
               ) : null}
             </div>
+
+            {(() => {
+              // Delivery orders carry a shipping address (self-collect carries none).
+              // Checkout maps the chosen delivery address into billing; prefer an
+              // explicit shipping_address if one is ever set.
+              const ship = nativeDetail.shipping_address || nativeDetail.billing;
+              const a1 = ship && (ship.address_1 || ship.address1);
+              if (!ship || !a1) return null;
+              const name = ship.name || ship.receiver || nativeDetail.customer || "—";
+              const phone = ship.phone || ship.mobile || "";
+              const l2 = ship.address_2 || ship.address2 || "";
+              const cityState = [[ship.postcode, ship.city].filter(Boolean).join(" "), ship.state]
+                .filter(Boolean)
+                .join(", ");
+              return (
+                <div className="adm-drawer-addr" style={{ marginBottom: 16 }}>
+                  <h3 className="adm-drawer-sub" style={{ marginTop: 0 }}>🚚 Delivery Address</h3>
+                  <p>
+                    <b>{name}</b>{phone ? ` · ${phone}` : ""}
+                    <br />
+                    {a1}
+                    {l2 ? <><br />{l2}</> : null}
+                    <br />
+                    {cityState}
+                  </p>
+                </div>
+              );
+            })()}
 
             {/* Order-level status removed — each line item now carries its own
                 status (see "Line items — each can be handled separately"). */}
