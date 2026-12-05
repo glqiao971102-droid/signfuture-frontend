@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { useCart } from "@/components/CartProvider";
 import ArtworkUpload from "@/components/ArtworkUpload";
+import DraftPaperAddon from "@/components/DraftPaperAddon";
 import { api } from "@/lib/api";
 import { tierIndex } from "@/lib/tier";
 import { PVC_PRICE } from "@/lib/pvcFoamboardPrices";
 import RemarkField from "@/components/RemarkField";
+import { draftTierTotals, draftSizeLabel, draftIncomplete, type DraftPaperCfg } from "@/lib/draftPaperAddon";
 
 const PRODUCT_NAME = "PVC Foamboard";
 const PRODUCT_HREF = "/catalog/pvc-foamboard";
@@ -85,6 +87,7 @@ export default function PvcFoamboardProduct() {
   const [artwork, setArtwork] = useState("");
   const [artworkFile, setArtworkFile] = useState<File | null>(null);
   const [artworkQty, setArtworkQty] = useState("");
+  const [draft, setDraft] = useState<DraftPaperCfg | null>(null);
   const [added, setAdded] = useState(false);
   const [viewerSrc, setViewerSrc] = useState<string | null>(null);
   const [collectDates, setCollectDates] = useState<Record<string, string>>({});
@@ -115,7 +118,9 @@ export default function PvcFoamboardProduct() {
   const thickKey = thickness.replace("mm", "");
   const sizeKey = `${sizeOpt.h}x${sizeOpt.w}`;
   const baseTiers = PVC_PRICE[finishKey]?.[thickKey]?.[sizeKey] ?? [0, 0, 0, 0];
-  const tierTotals = baseTiers.map((v) => Math.max(0, v * qty * collectOpt.mult));
+  // Optional Draft Paper proof folded into the SAME line (per piece, base rate).
+  const draftTiers = draft?.enabled ? draftTierTotals(draft, qty) : [0, 0, 0, 0];
+  const tierTotals = baseTiers.map((v, i) => Math.max(0, v * qty * collectOpt.mult) + (draftTiers[i] ?? 0));
   const total = tierTotals[tierIndex(user?.tier)];
   const agents = [
     { name: "Agent Price", price: tierTotals[0] },
@@ -126,15 +131,26 @@ export default function PvcFoamboardProduct() {
 
   const addToCart = async () => {
     if (!agreed) return;
-    let artworks: { url: string; name: string }[] | undefined;
+    // This line can carry TWO files: the PVC Foamboard artwork + (optional) the
+    // customer's own Draft Paper file. The draft file is named "Draft Paper
+    // (<scale>) - <name>" so the Job Order renders it as a labelled draft thumbnail.
+    const artworks: { url: string; name: string }[] = [];
     if (artworkFile) {
       try {
         const __up = await api.uploadArtwork(artworkFile);
-        artworks = [{ url: __up.url, name: artworkFile.name }];
+        artworks.push({ url: __up.url, name: artworkFile.name });
       } catch { /* keep going; artwork can be re-attached later */ }
     }
+    if (draft?.enabled && draft.file) {
+      try {
+        const __dp = await api.uploadArtwork(draft.file);
+        artworks.push({ url: __dp.url, name: `Draft Paper (${draft.scale}) - ${draft.fileName}` });
+      } catch { /* keep going */ }
+    }
     // Made-to-order CNC-cut product — deliverable, even though cross-listed under Materials.
-    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/pvc-foamboard-hero.png", deliverable: true, tierPrices: tierTotals, spec: { pricer: "lookup", key: "pvc-foamboard", path: [finishKey, thickKey, sizeKey], collect, qty }, meta: `Material: PVC Foamboard · Thickness: ${thickness} · Size: ${sizeOpt.label} · Finishing: ${finishing} · Qty: ${qty} · Artwork: ${artworkQty} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
+    const draftMeta = draft?.enabled ? ` · Draft Size: ${draftSizeLabel(draft)} · Draft Scale: ${draft.scale}` : "";
+    const draftSpec = draft?.enabled ? { draftPaper: { width: draft.width, height: draft.height, unit: draft.unit } } : {};
+    add({ artworks: artworks.length ? artworks : undefined, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/pvc-foamboard-hero.png", deliverable: true, tierPrices: tierTotals, spec: { pricer: "lookup", key: "pvc-foamboard", path: [finishKey, thickKey, sizeKey], collect, qty, ...draftSpec }, meta: `Material: PVC Foamboard · Thickness: ${thickness} · Size: ${sizeOpt.label} · Finishing: ${finishing} · Qty: ${qty} · Artwork: ${artworkQty}${draftMeta} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -193,6 +209,15 @@ export default function PvcFoamboardProduct() {
             onFile={(f) => { setArtworkFile(f); setArtwork(f?.name ?? ""); }}
           />
 
+          <DraftPaperAddon
+            productH={sizeOpt.h}
+            productW={sizeOpt.w}
+            quantity={qty}
+            tierIdx={tierIndex(user?.tier)}
+            value={draft}
+            onChange={setDraft}
+          />
+
           {/* Collect Date sits last in the form, matching the Inkjet pages. */}
           <div className="xprod-collectp">
             <h3>Collect Date</h3>
@@ -228,7 +253,7 @@ export default function PvcFoamboardProduct() {
           </div>
 
           {/* Upload artwork (unchanged) */}
-
+
         </section>
 
         {/* RIGHT: two separate frames — Product Detail + Order */}
@@ -277,7 +302,7 @@ export default function PvcFoamboardProduct() {
                 <span>I agree to the <a href="#" onClick={(e) => e.preventDefault()}>Terms and Conditions</a></span>
               </label>
 
-              <button type="button" className="xprod-addcart" disabled={!agreed || !artworkQty || !artwork} onClick={addToCart}>
+              <button type="button" className="xprod-addcart" disabled={!agreed || !artworkQty || !artwork || draftIncomplete(draft)} onClick={addToCart}>
                 Add to Cart
               </button>
 
