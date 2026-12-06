@@ -1139,6 +1139,30 @@ export const api = {
     );
   },
 
+  // ----- Admin: post-order extra charges (delivery / wood packing / …) -----
+
+  /** Add an extra charge: deduct wallet now, OR record manually (paidManual) with an uploaded bill (documentUrl), OR leave unpaid. */
+  adminAddOrderCharge(id: number, body: { label: string; amount: number; deductWallet?: boolean; paidManual?: boolean; documentUrl?: string | null }) {
+    return request<NativeOrderDetail>(
+      `/api/v1/admin/orders/native/${id}/charges`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
+  },
+  /** Collect a still-unpaid charge from the customer's wallet (after a top-up). */
+  adminCollectOrderCharge(id: number, chargeId: number) {
+    return request<NativeOrderDetail>(
+      `/api/v1/admin/orders/native/${id}/charges/${chargeId}/collect`,
+      { method: "POST" },
+    );
+  },
+  /** Void a charge (credits the wallet back if it was collected), then removes it. */
+  adminVoidOrderCharge(id: number, chargeId: number) {
+    return request<NativeOrderDetail>(
+      `/api/v1/admin/orders/native/${id}/charges/${chargeId}`,
+      { method: "DELETE" },
+    );
+  },
+
   // ----- Admin: Production board -----
 
   adminProduction() {
@@ -1578,6 +1602,8 @@ export type AdminOrderRow = OrderSummary & {
   receiptUrl?: string | null;
   /** Reload rows only: a manual top-up the admin rejected (fake receipt). */
   rejected?: boolean;
+  /** Native rows only: post-order extra charges, surfaced in the list for accounting. */
+  charges?: { id: number; label: string; amount: number; paidFromWallet: boolean; paidManual: boolean }[];
 };
 
 /** A reload (top-up) slip in the admin reconciliation list. */
@@ -1723,6 +1749,18 @@ export type NativeOrderDetail = {
     error: string | null;
     lastPushedAt: string | null;
   } | null;
+  // Post-order extra charges (delivery / wood packing / …) added after checkout.
+  charges?: {
+    id: number;
+    label: string;
+    amount: number;
+    paidFromWallet: boolean;
+    paidManual: boolean;
+    documentUrl: string | null;
+    walletTransactionId: number | null;
+    createdBy: string | null;
+    date: string | null;
+  }[];
 };
 
 export type ActivityVisitor = {

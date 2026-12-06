@@ -261,7 +261,7 @@ export default function CheckoutPage() {
                 <h3 className="checkout-block-title">Delivery</h3>
                 <div className="checkout-ship">
                   <span className="checkout-ship-method">{order.shipping.label || "Self Collect"}</span>
-                  <span className="checkout-ship-cost">{order.shipping.cost === 0 ? "Free" : formatRM(order.shipping.cost)}</span>
+                  <span className="checkout-ship-cost">{/deliver/i.test(order.shipping.label || "") ? "Quoted separately" : (order.shipping.cost === 0 ? "Free" : formatRM(order.shipping.cost))}</span>
                 </div>
                 {order.address ? (
                   <div className="checkout-addr">
@@ -287,7 +287,7 @@ export default function CheckoutPage() {
                   <span>− {formatRM(order.coupon.discount)}</span>
                 </div>
               )}
-              <div className="cart-sum-row"><span>Shipping</span><span>{order.shipping.cost === 0 ? "Free" : formatRM(order.shipping.cost)}</span></div>
+              <div className="cart-sum-row"><span>Shipping</span><span>{/deliver/i.test(order.shipping.label || "") ? "Quoted separately" : (order.shipping.cost === 0 ? "Free" : formatRM(order.shipping.cost))}</span></div>
               {voucherDiscount > 0 && (
                 <div className="cart-sum-row discount"><span>Voucher <strong>{voucherCode}</strong></span><span>− {formatRM(voucherDiscount)}</span></div>
               )}

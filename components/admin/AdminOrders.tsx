@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { api, type AdminOrderRow, type OrderDetail, type NativeOrderDetail } from "@/lib/api";
 import { costLinesOf, costMoneyOf } from "@/lib/cost";
@@ -315,6 +315,88 @@ export default function AdminOrders() {
   const [dlvPhone, setDlvPhone] = useState("");
   const [bulkStatus, setBulkStatus] = useState("");
   const [savingAll, setSavingAll] = useState(false);
+
+  // Post-order extra charges (delivery / wood packing / …): add / collect / void.
+  const [chargeModal, setChargeModal] = useState(false);
+  const [chgPreset, setChgPreset] = useState("Delivery Fee");
+  const [chgLabelOther, setChgLabelOther] = useState("");
+  const [chgAmount, setChgAmount] = useState("");
+  // Extra charges are always deducted from the customer's wallet now (so every
+  // charge is hard-linked to a wallet debit — nothing slips past accounting).
+  const [chgSaving, setChgSaving] = useState(false);
+  const [chgErr, setChgErr] = useState<string | null>(null);
+  const [custBalance, setCustBalance] = useState<number | null>(null);
+  const [chargeBusyId, setChargeBusyId] = useState<number | null>(null);
+
+  const CHARGE_PRESETS = ["Delivery Fee", "Wood Packing Fee", "Delivery Fee + Wood Packing Fee", "Other…"];
+  const chargeLabel = chgPreset === "Other…" ? chgLabelOther.trim() : chgPreset;
+  const chargeAmt = Number(chgAmount);
+  const balanceKnown = typeof custBalance === "number";
+  const canDeduct = balanceKnown && chargeAmt > 0 && (custBalance ?? 0) >= chargeAmt;
+
+  const openChargeModal = () => {
+    if (!nativeDetail) return;
+    setChgPreset("Delivery Fee");
+    setChgLabelOther("");
+    setChgAmount("");
+    setChgErr(null);
+    setCustBalance(null);
+    setChargeModal(true);
+    // Current wallet balance (admin wallet ledger is newest-first → row 0).
+    api.adminUserWallet(nativeDetail.customerId)
+      .then((r) => setCustBalance(r.data[0]?.balance ?? 0))
+      .catch(() => setCustBalance(0));
+  };
+
+  const submitCharge = async () => {
+    if (!nativeDetail) return;
+    const label = chargeLabel;
+    if (!label) { setChgErr("Please enter a charge name."); return; }
+    if (!(chargeAmt > 0)) { setChgErr("Please enter an amount greater than 0."); return; }
+    if (!canDeduct) { setChgErr("Wallet balance isn't enough — ask the customer to top up first."); return; }
+    setChgSaving(true);
+    setChgErr(null);
+    try {
+      const updated = await api.adminAddOrderCharge(nativeDetail.id, {
+        label,
+        amount: chargeAmt,
+        deductWallet: true,
+      });
+      setNativeDetail(updated);
+      setChargeModal(false);
+    } catch (err) {
+      setChgErr(err instanceof Error ? err.message : "Could not add the charge.");
+    } finally {
+      setChgSaving(false);
+    }
+  };
+
+  const collectCharge = async (chargeId: number) => {
+    if (!nativeDetail) return;
+    setChargeBusyId(chargeId);
+    try {
+      setNativeDetail(await api.adminCollectOrderCharge(nativeDetail.id, chargeId));
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Could not collect the charge.");
+    } finally {
+      setChargeBusyId(null);
+    }
+  };
+
+  const voidCharge = async (chargeId: number, label: string, paidFromWallet: boolean) => {
+    if (!nativeDetail) return;
+    if (!window.confirm(paidFromWallet
+      ? `Void “${label}”? The amount will be credited back to the customer's wallet.`
+      : `Remove “${label}”?`)) return;
+    setChargeBusyId(chargeId);
+    try {
+      setNativeDetail(await api.adminVoidOrderCharge(nativeDetail.id, chargeId));
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Could not void the charge.");
+    } finally {
+      setChargeBusyId(null);
+    }
+  };
 
   const load = useCallback(async (p: number, searchTerm: string, statusFilter: string, monthFilter: string) => {
     setLoading(true);
@@ -745,7 +827,8 @@ export default function AdminOrders() {
               </tr>
             )}
             {rows.map((o) => (
-              <tr key={`${o.source ?? "legacy"}-${o.id}`} className={o.source === "reload" ? "adm-reload-row" : undefined}>
+              <Fragment key={`${o.source ?? "legacy"}-${o.id}`}>
+              <tr className={o.source === "reload" ? "adm-reload-row" : undefined}>
                 <td className="adm-mono">
                   {o.source === "reload" ? `RL-${o.id}` : o.source === "native" ? o.ref : `#${o.id}`}
                   {o.source === "native" && <span className="adm-chip adm-stage-completed adm-new-badge">NEW</span>}
@@ -831,6 +914,26 @@ export default function AdminOrders() {
                   )}
                 </td>
               </tr>
+              {o.source === "native" && o.charges && o.charges.length > 0 && o.charges.map((c) => (
+                <tr key={`chg-${o.id}-${c.id}`} style={{ background: "rgba(47,155,255,0.06)" }}>
+                  <td className="adm-mono" style={{ color: "var(--cyan)" }}>↳ {o.ref}</td>
+                  <td colSpan={4}>
+                    <span style={{ fontWeight: 600 }}>+ {c.label}</span>
+                    {c.paidFromWallet ? (
+                      <span style={{ marginLeft: 8, padding: "1px 7px", borderRadius: 999, background: "#e7f7ed", color: "#1a7f4b", fontSize: 11, fontWeight: 700 }}>✓ Wallet-paid</span>
+                    ) : c.paidManual ? (
+                      <span style={{ marginLeft: 8, padding: "1px 7px", borderRadius: 999, background: "#e7f0fb", color: "#1d5fb0", fontSize: 11, fontWeight: 700 }}>✓ Paid (manual)</span>
+                    ) : (
+                      <span style={{ marginLeft: 8, padding: "1px 7px", borderRadius: 999, background: "#fff4e5", color: "#b4690e", fontSize: 11, fontWeight: 700 }}>⏳ Unpaid</span>
+                    )}
+                  </td>
+                  <td className="adm-docs-col"></td>
+                  <td className="adm-num adm-mono" style={{ color: "var(--cyan)", fontWeight: 700 }}>+{money(c.amount)}</td>
+                  <td></td>
+                  <td></td>
+                </tr>
+              ))}
+              </Fragment>
             ))}
           </tbody>
         </table>
@@ -991,6 +1094,15 @@ export default function AdminOrders() {
                 <div><span className="adm-key-label">Min. charge</span>+RM {money(nativeDetail.minAdjustment)} (below RM15)</div>
               )}
               <div><span className="adm-key-label">Total</span>RM {money(nativeDetail.total)}</div>
+              {(nativeDetail.charges?.length ?? 0) > 0 && (
+                <div>
+                  <span className="adm-key-label">Grand Total</span>
+                  <b style={{ color: "var(--cyan)" }}>
+                    RM {money(nativeDetail.total + (nativeDetail.charges ?? []).reduce((s, c) => s + c.amount, 0))}
+                  </b>
+                  <span style={{ color: "var(--muted)", fontSize: 12 }}> (incl. extra charges)</span>
+                </div>
+              )}
               <div><span className="adm-key-label">Payment</span>{nativeDetail.paymentMethod}{nativeDetail.paidAt ? " (paid)" : ""}</div>
               <div><span className="adm-key-label">Delivery</span>
                 {(() => {
@@ -1331,6 +1443,61 @@ export default function AdminOrders() {
               </table>
             </div>
 
+            {/* Additional charges (delivery / wood packing / …) quoted after checkout. */}
+            <div style={{ marginTop: 10 }}>
+              <div className="adm-card-head-row" style={{ alignItems: "center" }}>
+                <h3 className="adm-drawer-sub" style={{ margin: 0 }}>Additional Charges</h3>
+                <button
+                  type="button"
+                  onClick={openChargeModal}
+                  style={{ padding: "4px 12px", borderRadius: 6, border: "1px solid var(--cyan)", background: "var(--cyan)", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 700 }}
+                >+ Add charge</button>
+              </div>
+              {(nativeDetail.charges?.length ?? 0) === 0 ? (
+                <p style={{ color: "var(--muted)", fontSize: 13, margin: "4px 0 0" }}>
+                  No extra charges yet. Use “+ Add charge” for delivery, wood packing, etc.
+                </p>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
+                  {(nativeDetail.charges ?? []).map((c) => (
+                    <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderBottom: "1px solid #f0f2f6", paddingBottom: 6 }}>
+                      <strong style={{ minWidth: 140 }}>{c.label}</strong>
+                      <span style={{ fontWeight: 700 }}>RM {money(c.amount)}</span>
+                      {c.paidFromWallet ? (
+                        <span style={{ padding: "2px 8px", borderRadius: 999, background: "#e7f7ed", color: "#1a7f4b", fontSize: 11, fontWeight: 700 }}>✓ Wallet-paid</span>
+                      ) : c.paidManual ? (
+                        <span style={{ padding: "2px 8px", borderRadius: 999, background: "#e7f0fb", color: "#1d5fb0", fontSize: 11, fontWeight: 700 }}>✓ Paid (manual)</span>
+                      ) : (
+                        <span style={{ padding: "2px 8px", borderRadius: 999, background: "#fff4e5", color: "#b4690e", fontSize: 11, fontWeight: 700 }}>⏳ Unpaid</span>
+                      )}
+                      {c.documentUrl && (
+                        <a href={c.documentUrl} target="_blank" rel="noreferrer" style={{ color: "var(--cyan)", fontSize: 12, fontWeight: 600 }}>📎 Bill</a>
+                      )}
+                      <span style={{ color: "var(--muted)", fontSize: 12 }}>
+                        {formatDateTime(c.date)}{c.createdBy ? ` · ${c.createdBy}` : ""}
+                      </span>
+                      <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+                        {!c.paidFromWallet && !c.paidManual && (
+                          <button
+                            type="button"
+                            disabled={chargeBusyId === c.id}
+                            onClick={() => collectCharge(c.id)}
+                            style={{ padding: "3px 10px", borderRadius: 6, border: "1px solid var(--cyan)", background: "var(--cyan)", color: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 600 }}
+                          >{chargeBusyId === c.id ? "…" : "Collect from wallet"}</button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={chargeBusyId === c.id}
+                          onClick={() => voidCharge(c.id, c.label, c.paidFromWallet)}
+                          style={{ padding: "3px 10px", borderRadius: 6, border: "1px solid #cfd8e6", background: "#fff", color: "#334", cursor: "pointer", fontSize: 12, fontWeight: 600 }}
+                        >{chargeBusyId === c.id ? "…" : (c.paidFromWallet ? "Void & refund" : "Remove")}</button>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Cost estimate — LED metres + 3D-print material metres (box-up). */}
             {(() => {
               const cost = costLinesOf(nativeDetail.lines);
@@ -1578,6 +1745,49 @@ export default function AdminOrders() {
               </button>
               <button type="button" className="hero-btn primary" onClick={submitDeliveryStatus}>
                 {deliveryModal.edit ? "Save changes" : "Mark Ready to Ship"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {chargeModal && nativeDetail && (
+        <div className="adm-modal-overlay" onClick={() => { if (!chgSaving) setChargeModal(false); }}>
+          <div className="adm-modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Add Charge</h2>
+            <p className="adm-card-sub" style={{ margin: 0 }}>
+              Extra charge for order {nativeDetail.ref} (delivery, wood packing, …). Shows on the order + invoice.
+            </p>
+            <label className="adm-modal-field">
+              Charge
+              <select value={chgPreset} onChange={(e) => setChgPreset(e.target.value)}>
+                {CHARGE_PRESETS.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </label>
+            {chgPreset === "Other…" && (
+              <label className="adm-modal-field">
+                Charge name
+                <input value={chgLabelOther} onChange={(e) => setChgLabelOther(e.target.value)} placeholder="e.g. Express surcharge" maxLength={120} />
+              </label>
+            )}
+            <label className="adm-modal-field">
+              Amount (RM)
+              <input type="number" min="0" step="0.01" value={chgAmount} onChange={(e) => setChgAmount(e.target.value)} placeholder="0.00" />
+            </label>
+            <div style={{ fontSize: 13, color: "var(--muted)", margin: "2px 0" }}>
+              Customer wallet balance: {balanceKnown ? <b style={{ color: "#fff" }}>RM {money(custBalance ?? 0)}</b> : "loading…"}
+            </div>
+            <div style={{ fontSize: 13, color: "var(--muted)", margin: "2px 0 0" }}>
+              扣钱包 · Deducted from the customer&apos;s wallet now.
+              {balanceKnown && chargeAmt > 0 && !canDeduct && (
+                <em style={{ color: "#c0392b", fontStyle: "normal" }}> Balance not enough — ask the customer to top up first.</em>
+              )}
+            </div>
+            {chgErr && <p style={{ color: "#c0392b", fontSize: 13, margin: "2px 0" }}>{chgErr}</p>}
+            <div className="adm-modal-actions">
+              <button type="button" className="hero-btn ghost" onClick={() => setChargeModal(false)} disabled={chgSaving}>Cancel</button>
+              <button type="button" className="hero-btn primary" onClick={submitCharge} disabled={chgSaving || !canDeduct}>
+                {chgSaving ? "Saving…" : "Add & deduct wallet"}
               </button>
             </div>
           </div>
