@@ -724,7 +724,7 @@ export default function AdminCustomerDetail({ id }: { id: number }) {
               <h2>Orders &amp; item details</h2>
               <span className="adm-card-sub">Full spec submitted at checkout</span>
             </div>
-            <div className="adm-native-orders" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div className="adm-native-orders" style={{ display: "flex", flexDirection: "column", gap: 12, maxHeight: 420, overflowY: "auto", paddingRight: 4 }}>
               {nativeOrders.map((o) => (
                 <div
                   key={o.id}
@@ -776,7 +776,7 @@ export default function AdminCustomerDetail({ id }: { id: number }) {
           <div className="adm-card-head-row">
             <h2>Recent orders</h2>
           </div>
-          <div className="adm-table-scroll">
+          <div className="adm-table-scroll" style={{ maxHeight: 420, overflowY: "auto" }}>
             <table className="adm-table">
               <thead>
                 <tr><th>Order</th><th>Status</th><th className="adm-num">Total</th><th>Date</th></tr>
@@ -800,7 +800,7 @@ export default function AdminCustomerDetail({ id }: { id: number }) {
           <div className="adm-card-head-row">
             <h2>Wallet history</h2>
           </div>
-          <div className="adm-table-scroll">
+          <div className="adm-table-scroll" style={{ maxHeight: 420, overflowY: "auto" }}>
             <table className="adm-table">
               <thead>
                 <tr><th>Date</th><th>Type</th><th className="adm-num">Amount</th><th>Details</th></tr>
