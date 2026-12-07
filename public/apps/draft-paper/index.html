@@ -1397,6 +1397,7 @@
               <span>Upload your Artwork</span>
               <input id="artwork" type="file" accept=".ai,.pdf,.jpg,.jpeg,.png,.zip">
             </label>
+            <p class="scale-hint" id="scaleHint" style="display:none"></p>
           </div>
 
           <div class="collect-date-panel">
@@ -1511,9 +1512,93 @@
   </div>
   <div class="toast" id="toast">Added to cart</div>
 
+  <div class="scale-modal" id="scaleModal" aria-hidden="true">
+    <div class="scale-modal-card" role="dialog" aria-modal="true" aria-label="Draft paper file size">
+      <h3>Draft paper — what size is this file?</h3>
+      <p>Tell production whether your uploaded file is at the real (original) size, or drawn 10 times smaller.</p>
+      <div class="scale-modal-actions">
+        <button type="button" class="scale-opt" data-scale="Original">Original file (1:1)</button>
+        <button type="button" class="scale-opt" data-scale="10x Reduced">10× Reduced</button>
+      </div>
+    </div>
+  </div>
+  <style>
+    .scale-hint { margin: 8px 0 0; font-size: 12.5px; font-weight: 700; color: #8fd0ff; }
+    .scale-modal { position: fixed; inset: 0; display: none; background: rgba(4,10,22,0.74); z-index: 10000; }
+    .scale-modal.is-open { display: block; }
+    .scale-modal-card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: calc(100% - 40px); max-width: 420px; background: #0d1b2e; border: 1px solid #1e3a5f; border-radius: 14px; padding: 22px; box-shadow: 0 24px 60px rgba(0,0,0,0.55); text-align: center; }
+    .scale-modal-card h3 { margin: 0 0 8px; color: #f3f7fc; font-size: 17px; font-weight: 800; }
+    .scale-modal-card p { margin: 0 0 18px; color: #9fb2cc; font-size: 13px; line-height: 1.5; }
+    .scale-modal-actions { display: grid; gap: 10px; }
+    .scale-opt { padding: 13px 14px; border-radius: 10px; border: 1px solid #2b6cb0; background: #13263d; color: #eaf2fb; font-size: 14px; font-weight: 700; cursor: pointer; transition: background .15s, border-color .15s; }
+    .scale-opt:hover { background: #1b4b82; border-color: #4a90d9; }
+  </style>
+
   <script>
     const $ = (selector) => document.querySelector(selector);
     const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+
+    // Draft paper file-scale prompt. When the customer uploads a file we MUST ask
+    // whether it is the real (original) size or drawn 10x smaller (缩小十倍), so
+    // production reads it correctly. The choice is recorded onto the order +
+    // Job Order (as a "File Scale" spec). Add-to-Cart stays disabled until chosen.
+    let draftScale = "";
+    // Centre the modal card on the part of the page the customer is actually
+    // looking at. The calculator runs in a content-sized iframe (the PARENT page
+    // scrolls, the iframe itself does not), so a plain centred `position:fixed`
+    // would sit in the middle of the FULL iframe height and land off-screen when
+    // the customer has scrolled down to the upload box. Same-origin lets us read
+    // the parent's scroll + the iframe's offset to find the visible centre.
+    const positionScaleModal = () => {
+      const card = document.querySelector("#scaleModal .scale-modal-card");
+      if (!card) return;
+      let centerY;
+      try {
+        const fe = window.frameElement;
+        if (fe && window.parent && window.parent !== window) {
+          const r = fe.getBoundingClientRect();
+          const pvh = window.parent.innerHeight || window.innerHeight;
+          const visTop = Math.max(0, r.top);
+          const visBottom = Math.min(pvh, r.bottom);
+          centerY = (visTop + visBottom) / 2 - r.top; // -> iframe content coords
+        } else {
+          // Standalone: the overlay is position:fixed, so it already tracks the
+          // visible viewport — centre the card at the viewport middle, NOT the
+          // document middle (scrollY would push it off-screen below the fold).
+          centerY = window.innerHeight / 2;
+        }
+      } catch (e) {
+        centerY = window.innerHeight / 2;
+      }
+      card.style.top = Math.max(10, centerY) + "px";
+    };
+    const openScaleModal = () => {
+      $("#scaleModal").classList.add("is-open");
+      $("#scaleModal").setAttribute("aria-hidden", "false");
+      positionScaleModal();
+      try { window.parent.addEventListener("scroll", positionScaleModal, { passive: true }); } catch (e) {}
+      try { window.parent.addEventListener("resize", positionScaleModal); } catch (e) {}
+      window.addEventListener("resize", positionScaleModal);
+    };
+    const closeScaleModal = () => {
+      $("#scaleModal").classList.remove("is-open");
+      $("#scaleModal").setAttribute("aria-hidden", "true");
+      try { window.parent.removeEventListener("scroll", positionScaleModal); } catch (e) {}
+      try { window.parent.removeEventListener("resize", positionScaleModal); } catch (e) {}
+      window.removeEventListener("resize", positionScaleModal);
+    };
+    const updateScaleHint = () => {
+      const el = $("#scaleHint");
+      if (!el) return;
+      if (draftScale) {
+        el.textContent =
+          "File size: " + (draftScale === "10x Reduced" ? "10× Reduced" : "Original file (1:1)");
+        el.style.display = "block";
+      } else {
+        el.textContent = "";
+        el.style.display = "none";
+      }
+    };
 
     // Draft Paper has no printing choice — it's a single stock and process.
 
@@ -1634,8 +1719,11 @@
       const height = Number($("#height").value);
       const width = Number($("#width").value);
       const { widthOverMax } = quote();
-      $("#addToCart").disabled = !($("#artwork") && $("#artwork").files && $("#artwork").files.length) ||
-        !hasTerms || height <= 0 || width <= 0 || widthOverMax;
+      const hasFile = !!($("#artwork") && $("#artwork").files && $("#artwork").files.length);
+      $("#addToCart").disabled = !hasFile ||
+        !hasTerms || height <= 0 || width <= 0 || widthOverMax ||
+        // A file is uploaded but the customer hasn't yet told us its scale.
+        (hasFile && !draftScale);
     };
 
     const setPickerOpen = (pickerId, isOpen) => {
@@ -1694,7 +1782,11 @@
     const addToCart = () => {
       const q = quote();
       const collectDate = formatDate(addWorkingDays(q.collect.days));
-      const details = `${q.material.label}, ${q.finishing.label}, ${q.height} x ${q.width} in, ${q.quantity} pcs, collect ${(q.collect && q.collect.label) || collectDate}`;
+      // The uploaded file's scale (Original / 10x Reduced) — a separate "File Scale"
+      // spec (";"-delimited so it becomes its own option) shown on the admin order
+      // and the Job Order PDF.
+      const scaleText = draftScale === "10x Reduced" ? "10x Reduced" : "Original";
+      const details = `${q.material.label}, ${q.finishing.label}, ${q.height} x ${q.width} in, ${q.quantity} pcs, collect ${(q.collect && q.collect.label) || collectDate}; File Scale: ${scaleText}`;
       $("#cartPrice").textContent = money(q.total);
       $("#cartDetails").textContent = details;
       $("#cartDrawer").classList.add("is-visible");
@@ -1737,6 +1829,8 @@
       $("#quantity").value = 1;
       $("#terms").checked = false;
       $("#cartDrawer").classList.remove("is-visible");
+      draftScale = "";
+      updateScaleHint();
       update();
     };
 
@@ -1848,6 +1942,12 @@
         setPickerOpen("materialPicker", false);
       }
       if (event.target.name === "finishing") setFinishingPickerOpen(false);
+      if (event.target.id === "artwork") {
+        // New file picked — forget any previous answer and ask its scale again.
+        draftScale = "";
+        updateScaleHint();
+        if (event.target.files && event.target.files.length) openScaleModal();
+      }
       update();
     });
     document.addEventListener("click", (event) => {
@@ -1881,6 +1981,14 @@
       closePickers("finishingPicker");
       setFinishingPickerOpen(!isOpen);
     });
+    $$(".scale-opt").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        draftScale = btn.dataset.scale || "Original";
+        updateScaleHint();
+        closeScaleModal();
+        update();
+      })
+    );
     $("#addToCart").addEventListener("click", addToCart);
     $("#qtyMinus").addEventListener("click", () => stepQuantity(-1));
     $("#qtyPlus").addEventListener("click", () => stepQuantity(1));
