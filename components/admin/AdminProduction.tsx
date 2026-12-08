@@ -236,6 +236,8 @@ export default function AdminProduction() {
   // defaults to the current month.
   const [doneMonth, setDoneMonth] = useState<Record<string, string>>({});
   const [query, setQuery] = useState("");
+  // "+ Temp job" modal (add an ad-hoc / repair job straight onto the board).
+  const [addOpen, setAddOpen] = useState(false);
   // Re-render every minute so the "due today / overdue" colours stay live.
   const [, setTick] = useState(0);
 
@@ -261,6 +263,24 @@ export default function AdminProduction() {
 
   const now = klNow();
   const openJob = openJobId != null ? jobs.find((j) => j.id === openJobId) ?? null : null;
+  // Jobs already on the board — offered as suggestions when adding a temp job (the
+  // admin can still type any free text instead). An order with one job shows its
+  // bare number (100060); an order with several shows each job (100060-1, -2, …) so
+  // a temp job can point at the exact one.
+  const jobOptions = useMemo(() => {
+    const byOrder = new Map<string, ProductionJob[]>();
+    for (const j of jobs) {
+      if (j.adhoc) continue;
+      (byOrder.get(j.ref) ?? byOrder.set(j.ref, []).get(j.ref)!).push(j);
+    }
+    const opts: { ref: string; label: string }[] = [];
+    for (const [ref, items] of byOrder) {
+      const ctx = (j: ProductionJob) => `${j.productName}${j.customerName ? " · " + j.customerName : ""}`;
+      if (items.length === 1) opts.push({ ref, label: ctx(items[0]) });
+      else for (const j of items) opts.push({ ref: j.jobRef, label: ctx(j) });
+    }
+    return opts.sort((a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true }));
+  }, [jobs]);
 
   const visibleJobs = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -312,6 +332,20 @@ export default function AdminProduction() {
 
   async function move(j: ProductionJob, stage: string) {
     if (stage === stageValueOf(j)) return;
+    // Ad-hoc / temporary jobs are an internal tracker — move freely, no gates,
+    // no customer email / refund. (Their endpoint ignores order-item rules.)
+    if (j.adhoc) {
+      setSavingId(j.id);
+      try {
+        await api.adminSetAdhocStage(j.id, stage);
+        await load();
+      } catch (e) {
+        alert(e instanceof Error ? e.message : "Could not move the job");
+      } finally {
+        setSavingId(null);
+      }
+      return;
+    }
     if (stage === "delivered" && !hasDriver(j)) {
       alert("Fill in the driver / delivery details first before marking this job as Shipped.");
       return;
@@ -422,6 +456,11 @@ export default function AdminProduction() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
+          {!readOnly && (
+            <button type="button" className="hero-btn primary" onClick={() => setAddOpen(true)} title="Add a temporary / repair job to the board (not an order)">
+              ＋ Temp job
+            </button>
+          )}
         </div>
       </div>
 
@@ -470,11 +509,12 @@ export default function AdminProduction() {
                     ? renderDoneMonth(col.key, list)
                     : list.flatMap((j) => {
                         // In Check File, a job that isn't made in-house turns GOLD —
-                        // the purchase person orders it from a supplier.
-                        const goldMain = col.key === "check_file" && !isInHouseJob(j);
+                        // the purchase person orders it from a supplier. Ad-hoc temp
+                        // jobs are always GOLD here too, so they stand out.
+                        const goldMain = col.key === "check_file" && (j.adhoc || !isInHouseJob(j));
                         // Past Check File, a box-up main card whose outsource add-ons
                         // aren't all ordered yet shows HALF gold as a reminder.
-                        const halfGold = col.key !== "check_file" && pendingTwins(j).length > 0;
+                        const halfGold = col.key !== "check_file" && !j.adhoc && pendingTwins(j).length > 0;
                         const card = (
                           <ProductionCard
                             key={j.id}
@@ -519,7 +559,17 @@ export default function AdminProduction() {
         </div>
       )}
 
-      {openJob && (
+      {openJob && openJob.adhoc && (
+        <AdhocJobModal
+          job={openJob}
+          now={now}
+          readOnly={readOnly}
+          onClose={() => setOpenJobId(null)}
+          onMove={move}
+          onChanged={load}
+        />
+      )}
+      {openJob && !openJob.adhoc && (
         <JobModal
           job={openJob}
           now={now}
@@ -531,6 +581,17 @@ export default function AdminProduction() {
           }}
           onMove={move}
           onSavedNote={load}
+        />
+      )}
+
+      {addOpen && (
+        <AddAdhocModal
+          jobOptions={jobOptions}
+          onClose={() => setAddOpen(false)}
+          onCreated={() => {
+            setAddOpen(false);
+            load();
+          }}
         />
       )}
 
@@ -628,6 +689,7 @@ function ProductionCard({
       <div className="prod-card-top">
         <strong className="prod-card-ref">{job.jobRef}</strong>
         {tag && <span className="prod-card-extra-tag">{tag}</span>}
+        {!tag && job.adhoc && <span className="prod-card-extra-tag">🔧 {job.jobType}</span>}
         {!tag && job.qty > 1 && <span className="prod-card-qty">×{job.qty}</span>}
         {!tag && job.productionNote && <span className="prod-card-hasnote" title="Has a description">📝</span>}
       </div>
@@ -1268,6 +1330,316 @@ function JobModal({
             </div>
           ))}
         </div>
+      </div>
+    </div>
+  );
+}
+
+// Preset job types for a temp job; "other" reveals a free-text field.
+const ADHOC_TYPES = ["repair", "rework", "sample", "replacement", "other"];
+
+// "+ Temp job" form: add an ad-hoc / repair job straight onto the board (lands in
+// Check File). Not tied to an order — the reference is free text (optionally an
+// order number) — and never shown in the Orders list.
+function AddAdhocModal({
+  jobOptions,
+  onClose,
+  onCreated,
+}: {
+  jobOptions: { ref: string; label: string }[];
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const [title, setTitle] = useState("");
+  const [orderRef, setOrderRef] = useState("");
+  // Order-no. combobox: a searchable, scrollable list of jobs on the board.
+  const [refOpen, setRefOpen] = useState(false);
+  const refMatches = useMemo(() => {
+    const q = orderRef.trim().toLowerCase();
+    const base = q ? jobOptions.filter((o) => o.ref.toLowerCase().includes(q) || o.label.toLowerCase().includes(q)) : jobOptions;
+    return base.slice(0, 60);
+  }, [orderRef, jobOptions]);
+  const [type, setType] = useState("repair");
+  const [typeOther, setTypeOther] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    const t = title.trim();
+    if (!t) {
+      alert("Enter what the job is (a short title).");
+      return;
+    }
+    const jobType = (type === "other" ? typeOther.trim() || "other" : type).slice(0, 40);
+    setSaving(true);
+    try {
+      await api.adminCreateAdhocJob({
+        title: t,
+        orderRef: orderRef.trim() || null,
+        jobType,
+        dueDate: dueDate || null,
+        note: note.trim() || null,
+      });
+      onCreated();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Could not add the job");
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="prod-modal-backdrop" onClick={onClose}>
+      <div className="prod-modal" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="prod-modal-x" onClick={onClose} aria-label="Close">
+          ×
+        </button>
+        <div className="prod-modal-head">
+          <strong className="prod-card-ref">＋ Temp job</strong>
+          <span className="prod-card-extra-tag">🔧 ad-hoc</span>
+        </div>
+        <p className="adm-card-sub" style={{ margin: "0 0 10px" }}>
+          A repair / rework / sample added straight onto the board — it lands in Check File and is{" "}
+          <strong>not shown in the Orders list</strong>.
+        </p>
+
+        <label className="prod-modal-label">What is this job?</label>
+        <input
+          className="adm-input"
+          placeholder="e.g. Repair cracked R letter"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          autoFocus
+        />
+
+        <label className="prod-modal-label">Order no. (optional)</label>
+        <div style={{ position: "relative" }}>
+          <input
+            className="adm-input"
+            placeholder="Pick / type an order no., or leave blank"
+            value={orderRef}
+            onChange={(e) => {
+              setOrderRef(e.target.value);
+              setRefOpen(true);
+            }}
+            onFocus={() => setRefOpen(true)}
+            onBlur={() => setTimeout(() => setRefOpen(false), 150)}
+            autoComplete="off"
+          />
+          {refOpen && refMatches.length > 0 && (
+            <div
+              style={{
+                position: "absolute",
+                zIndex: 5,
+                top: "calc(100% + 4px)",
+                left: 0,
+                right: 0,
+                maxHeight: 230,
+                overflowY: "auto",
+                background: "var(--panel-strong, #0a1b34)",
+                border: "1px solid rgba(63,176,255,0.28)",
+                borderRadius: 10,
+                boxShadow: "0 14px 40px rgba(0,0,0,0.5)",
+              }}
+            >
+              {refMatches.map((o) => (
+                <button
+                  type="button"
+                  key={o.ref}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setOrderRef(o.ref);
+                    setRefOpen(false);
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(63,176,255,0.12)")}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                  style={{
+                    display: "flex",
+                    alignItems: "baseline",
+                    gap: 8,
+                    width: "100%",
+                    textAlign: "left",
+                    padding: "8px 11px",
+                    background: "transparent",
+                    border: "none",
+                    borderBottom: "1px solid rgba(255,255,255,0.05)",
+                    color: "#dbe7f5",
+                    cursor: "pointer",
+                  }}
+                >
+                  <strong style={{ fontSize: 13, whiteSpace: "nowrap" }}>{o.ref}</strong>
+                  <span style={{ fontSize: 11.5, color: "#8494a8", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{o.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <label className="prod-modal-label">Type</label>
+        <select className="adm-select" value={type} onChange={(e) => setType(e.target.value)}>
+          {ADHOC_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {t.charAt(0).toUpperCase() + t.slice(1)}
+            </option>
+          ))}
+        </select>
+        {type === "other" && (
+          <input
+            className="adm-input"
+            placeholder="Type name"
+            value={typeOther}
+            onChange={(e) => setTypeOther(e.target.value)}
+            style={{ marginTop: 6 }}
+          />
+        )}
+
+        <label className="prod-modal-label">Complete by (optional)</label>
+        <input type="date" className="adm-input" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+
+        <label className="prod-modal-label">Details (optional)</label>
+        <textarea
+          className="adm-input prod-modal-note"
+          rows={3}
+          placeholder="Anything production should know…"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+
+        <div className="prod-modal-note-actions">
+          <button type="button" className="hero-btn primary" disabled={saving} onClick={save}>
+            {saving ? "Adding…" : "Add to Check File"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Detail modal for an ad-hoc / temporary job — a trimmed JobModal: no artwork,
+// options, QC / handover photos, driver or schedule (none apply). Just the stage
+// mover, an editable description, and delete.
+function AdhocJobModal({
+  job,
+  now,
+  readOnly = false,
+  onClose,
+  onMove,
+  onChanged,
+}: {
+  job: ProductionJob;
+  now: { today: string; hour: number };
+  readOnly?: boolean;
+  onClose: () => void;
+  onMove: (j: ProductionJob, stage: string) => Promise<void>;
+  onChanged: () => void;
+}) {
+  const [note, setNote] = useState(job.productionNote ?? "");
+  const [savingNote, setSavingNote] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const u = urgencyOf(job, now);
+  const done = isDoneLane(laneOf(job));
+
+  async function doMove(stage: string) {
+    setMoving(true);
+    try {
+      await onMove(job, stage);
+    } finally {
+      setMoving(false);
+    }
+  }
+  async function saveNote() {
+    setSavingNote(true);
+    try {
+      await api.adminSaveAdhocNote(job.id, note);
+      onChanged();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Could not save the description");
+    } finally {
+      setSavingNote(false);
+    }
+  }
+  async function del() {
+    if (!window.confirm(`Delete this temp job (${job.jobRef})? This can't be undone.`)) return;
+    setDeleting(true);
+    try {
+      await api.adminDeleteAdhocJob(job.id);
+      onChanged();
+      onClose();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Could not delete the job");
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <div className="prod-modal-backdrop" onClick={onClose}>
+      <div className="prod-modal" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="prod-modal-x" onClick={onClose} aria-label="Close">
+          ×
+        </button>
+        <div className="prod-modal-head">
+          <strong className="prod-card-ref">{job.jobRef}</strong>
+          <span className="prod-card-extra-tag">🔧 {job.jobType}</span>
+        </div>
+        <p className="adm-card-sub" style={{ margin: "0 0 8px" }}>
+          Temporary job — not an order, not shown in the Orders list.
+        </p>
+
+        {!done ? (
+          <div className={`prod-modal-due prod-due-${u.level}`}>
+            📅 Due {fmtDue(job.dueDate)}
+            {u.label && <span className="prod-due-badge">{u.label}</span>}
+          </div>
+        ) : (
+          <div className="prod-modal-due prod-due-done">✓ Done {job.completedAt ? fmtActivityTime(job.completedAt) : ""}</div>
+        )}
+
+        <div className="prod-modal-grid">
+          <div><span>Type</span>{job.jobType}</div>
+          {job.orderRef && <div><span>Order no.</span>{job.orderRef}</div>}
+          {job.customerName && <div><span>Customer</span>{job.customerName}</div>}
+          {job.createdByName && (
+            <div>
+              <span>Added by</span>
+              {job.createdByName}
+              {job.orderDate ? ` · ${new Date(job.orderDate).toLocaleDateString("en-MY", { day: "2-digit", month: "short", year: "numeric" })}` : ""}
+            </div>
+          )}
+        </div>
+
+        {readOnly && (
+          <div className="prod-readonly-note" style={{ margin: "10px 0 0" }}>👁 View-only — you can’t change this job.</div>
+        )}
+
+        <label className="prod-modal-label">{readOnly ? "Stage" : "Move to stage"}</label>
+        <select className="adm-select" value={stageValueOf(job)} disabled={moving || readOnly} onChange={(e) => doMove(e.target.value)}>
+          {STAGE_OPTIONS.map((s) => (
+            <option key={s.value} value={s.value}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+
+        <label className="prod-modal-label">Description</label>
+        <textarea
+          className="adm-input prod-modal-note"
+          rows={3}
+          placeholder={readOnly ? "" : "Production notes for this job…"}
+          value={note}
+          readOnly={readOnly}
+          onChange={(e) => setNote(e.target.value)}
+        />
+        {!readOnly && (
+          <div className="prod-modal-note-actions" style={{ justifyContent: "space-between" }}>
+            <button type="button" className="hero-btn" disabled={deleting} onClick={del} style={{ color: "#b91c1c" }}>
+              {deleting ? "Deleting…" : "🗑 Delete"}
+            </button>
+            <button type="button" className="hero-btn primary" disabled={savingNote || note === (job.productionNote ?? "")} onClick={saveNote}>
+              {savingNote ? "Saving…" : "Save description"}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

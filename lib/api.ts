@@ -1176,6 +1176,38 @@ export const api = {
       { method: "PATCH", body: JSON.stringify({ stage }) },
     );
   },
+  /** Create an ad-hoc / temporary job (repair, rework, …) — lands in Check File. */
+  adminCreateAdhocJob(data: {
+    title: string;
+    orderRef?: string | null;
+    jobType?: string | null;
+    dueDate?: string | null;
+    customerName?: string | null;
+    note?: string | null;
+  }) {
+    return request<{ success: boolean; id: number }>("/api/v1/admin/production/adhoc", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  /** Move an ad-hoc job to a board stage. */
+  adminSetAdhocStage(id: number, stage: string) {
+    return request<{ success: boolean }>(`/api/v1/admin/production/adhoc/${id}/stage`, {
+      method: "PATCH",
+      body: JSON.stringify({ stage }),
+    });
+  },
+  /** Save the description on an ad-hoc job. */
+  adminSaveAdhocNote(id: number, note: string) {
+    return request<{ success: boolean }>(`/api/v1/admin/production/adhoc/${id}/note`, {
+      method: "PATCH",
+      body: JSON.stringify({ note }),
+    });
+  },
+  /** Delete an ad-hoc job (temporary jobs are disposable). */
+  adminDeleteAdhocJob(id: number) {
+    return request<{ success: boolean }>(`/api/v1/admin/production/adhoc/${id}`, { method: "DELETE" });
+  },
   adminProductionStats(months = 12) {
     return request<{
       monthly: { month: string; completed: number; onTime: number; late: number; noDue: number; onTimeRate: number | null }[];
@@ -1657,6 +1689,12 @@ export type ProductionJob = {
   separateOrders?: Record<string, { at: string; by: number; byName: string }>;
   // When the job entered its current production stage (ISO) — for time-in-stage / stuck.
   stageSince?: string | null;
+  // Ad-hoc / temporary job (repair, rework, …) added straight onto the board — not
+  // an order item, never in the Orders list. These fields are only set when adhoc.
+  adhoc?: boolean;
+  jobType?: string | null;
+  orderRef?: string | null;
+  createdByName?: string | null;
 };
 export type SeparateOrderMap = Record<string, { at: string; by: number; byName: string }>;
 export type ProductionHoliday = { id: number; day: string; label: string | null };
