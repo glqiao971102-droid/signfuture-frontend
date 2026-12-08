@@ -1047,7 +1047,7 @@ export const api = {
     if (opts.search) qs.set("search", opts.search);
     if (opts.month) qs.set("month", opts.month);
     const q = qs.toString();
-    return request<{ data: { value: string; label: string; count: number }[] }>(
+    return request<{ data: { value: string; label: string; count: number }[]; extraFee?: number }>(
       `/api/v1/admin/orders/status-counts${q ? `?${q}` : ""}`,
     );
   },

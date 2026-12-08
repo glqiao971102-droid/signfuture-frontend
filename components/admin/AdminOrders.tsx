@@ -16,6 +16,10 @@ const HIDDEN_STATUS_CHIPS = new Set([
   "In Production",
 ]);
 
+// Sentinel "status" for the cross-cutting Extra-Fee chip (must match the backend):
+// filters to orders that carry a post-order charge, regardless of their status.
+const EXTRA_FEE_FILTER = "__extra_fee__";
+
 // Month filter options, newest first: from the current month back to Jan 2024
 // (the store's data start). Value is "YYYY-MM"; label is e.g. "August 2026".
 const MONTH_OPTIONS: { value: string; label: string }[] = (() => {
@@ -183,16 +187,29 @@ function statusTiers(statuses: { value: string; label: string }[]) {
   return groups;
 }
 
-const DISPLAY_RANK: Record<string, number> = {
-  check_file: 0, processing: 0, production: 1, ready: 2, delivery: 3, delivered: 4, collection: 5, completed: 6,
-  waiting: 7, pending_confirmation: 7, on_hold: 8, cancelled: 9, refunded: 9, failed: 9,
+// Native production pipeline order (earliest → latest), used to collapse a
+// multi-item order down to ONE "current stage" chip. Cancelled / refunded /
+// failed are "dead" and don't count toward where the order is, unless EVERY
+// item is dead.
+const STAGE_PIPELINE: Record<string, number> = {
+  pending_confirmation: 0, waiting: 1, check_file: 2, on_hold: 3, processing: 4,
+  ready: 5, shipped: 6, delivered: 7, collection: 8,
+  cancelled: 99, refunded: 99, failed: 99,
 };
-/** Distinct job statuses in a sensible order (deduped — repeats show once). */
-function distinctStatuses(statuses: string[]): string[] {
-  const out: string[] = [];
-  for (const s of statuses) if (!out.includes(s)) out.push(s);
-  out.sort((a, b) => (DISPLAY_RANK[a] ?? 5) - (DISPLAY_RANK[b] ?? 5));
-  return out;
+const DEAD_STATUSES = new Set(["cancelled", "refunded", "failed"]);
+/**
+ * The order's single current status: the LEAST-advanced live item status — an
+ * order is only as far along as its slowest unfinished item, so that stage is
+ * "where it is now". Cancelled/refunded items are ignored unless every item is
+ * dead, in which case the terminal status shows.
+ */
+function currentStage(statuses: string[]): string {
+  if (!statuses.length) return "";
+  const live = statuses.filter((s) => !DEAD_STATUSES.has(s));
+  const pool = live.length ? live : statuses;
+  return pool.reduce((best, s) =>
+    (STAGE_PIPELINE[s] ?? 50) < (STAGE_PIPELINE[best] ?? 50) ? s : best
+  );
 }
 
 function stageClass(stage: string): string {
@@ -283,6 +300,8 @@ export default function AdminOrders() {
   const [reloadDetailId, setReloadDetailId] = useState<number | null>(null);
   const [statuses, setStatuses] = useState<{ value: string; label: string }[]>([]);
   const [statusCounts, setStatusCounts] = useState<{ value: string; label: string; count: number }[]>([]);
+  // Count for the cross-cutting "Extra Fee" chip (orders with a post-order charge).
+  const [extraFeeCount, setExtraFeeCount] = useState(0);
   const [page, setPage] = useState(1);
   const [lastPage, setLastPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -444,8 +463,8 @@ export default function AdminOrders() {
     const t = setTimeout(() => {
       api
         .adminOrderStatusCounts({ search: search || undefined, month: month || undefined })
-        .then((r) => setStatusCounts(r.data))
-        .catch(() => setStatusCounts([]));
+        .then((r) => { setStatusCounts(r.data); setExtraFeeCount(r.extraFee ?? 0); })
+        .catch(() => { setStatusCounts([]); setExtraFeeCount(0); });
     }, 300);
     return () => clearTimeout(t);
   }, [search, month]);
@@ -763,6 +782,7 @@ export default function AdminOrders() {
               {s.label}
             </option>
           ))}
+          {extraFeeCount > 0 && <option value={EXTRA_FEE_FILTER}>💰 Extra Fee</option>}
         </select>
       </div>
 
@@ -787,6 +807,16 @@ export default function AdminOrders() {
                 {s.label} <span className="adm-status-chip-n">{s.count.toLocaleString()}</span>
               </button>
             ))}
+          {extraFeeCount > 0 && (
+            <button
+              type="button"
+              className={`adm-status-chip${status === EXTRA_FEE_FILTER ? " is-active" : ""}`}
+              onClick={() => setStatus(EXTRA_FEE_FILTER)}
+              title="Orders with a post-order extra charge (delivery, wood packing, …)"
+            >
+              💰 Extra Fee <span className="adm-status-chip-n">{extraFeeCount.toLocaleString()}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -847,13 +877,15 @@ export default function AdminOrders() {
                 <td className="adm-date">{formatDate(o.date)}</td>
                 <td>
                   {o.source === "native" && o.jobStatuses && o.jobStatuses.length > 0 ? (
-                    <span className="adm-jstats">
-                      {distinctStatuses(o.jobStatuses).map((v) => (
-                        <span key={v} className={jobStatusClass(v)}>
+                    (() => {
+                      // Collapse the per-item statuses to the order's single current stage.
+                      const v = currentStage(o.jobStatuses);
+                      return (
+                        <span className={jobStatusClass(v)}>
                           {nativeStatuses.find((s) => s.value === v)?.label ?? STATUS_LABEL_FALLBACK[v] ?? v}
                         </span>
-                      ))}
-                    </span>
+                      );
+                    })()
                   ) : (
                     <span
                       className={
