@@ -13,6 +13,16 @@ import { api, ApiError, type MemberVoucher } from "@/lib/api";
 
 const CHECKOUT_KEY = "sign-studio-checkout";
 
+// Inkjet-family products (sticker, banner, poster, window/car/diecut/draft…) bake
+// the real piece count into their configuration ("… 50 pcs …" in the meta) and
+// price the whole batch as one line (cart qty stays 1). For those the cart's qty
+// stepper is misleading — show the configured piece count read-only instead.
+function piecesFrom(text?: string): number | null {
+  if (!text) return null;
+  const m = /(\d+)\s*pcs\b/i.exec(text);
+  return m ? Number(m[1]) : null;
+}
+
 // Nothing includes delivery. Delivery is arranged on request via the consultant
 // (WhatsApp) — no fee is added at checkout; the consultant confirms it separately.
 const SHIPPING = [
@@ -364,17 +374,27 @@ export default function CartPage() {
                   </div>
 
                   <div className="cart-cell" data-label="Quantity">
-                    <div className="cart-qty">
-                      <button type="button" aria-label="Decrease" onClick={() => setQty(item.id, item.qty - 1)}>−</button>
-                      <input
-                        type="number"
-                        min={1}
-                        value={item.qty}
-                        onChange={(e) => setQty(item.id, Number(e.target.value) || 1)}
-                        aria-label={`Quantity for ${item.label}`}
-                      />
-                      <button type="button" aria-label="Increase" onClick={() => setQty(item.id, item.qty + 1)}>+</button>
-                    </div>
+                    {(() => {
+                      // Configured-batch items (inkjet): the piece count is fixed on
+                      // the product page — show it read-only, no multiply stepper.
+                      const pcs = piecesFrom(item.meta);
+                      if (pcs != null) {
+                        return <span style={{ fontSize: 14, fontWeight: 600, color: "#cfe0f2" }}>{pcs} pcs</span>;
+                      }
+                      return (
+                        <div className="cart-qty">
+                          <button type="button" aria-label="Decrease" onClick={() => setQty(item.id, item.qty - 1)}>−</button>
+                          <input
+                            type="number"
+                            min={1}
+                            value={item.qty}
+                            onChange={(e) => setQty(item.id, Number(e.target.value) || 1)}
+                            aria-label={`Quantity for ${item.label}`}
+                          />
+                          <button type="button" aria-label="Increase" onClick={() => setQty(item.id, item.qty + 1)}>+</button>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="cart-cell" data-label="Subtotal">

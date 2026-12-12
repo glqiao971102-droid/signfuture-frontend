@@ -281,6 +281,15 @@ function optValue(options: { label: string; value: string }[], label: string): s
   const o = options.find((x) => x.label.toLowerCase() === label.toLowerCase());
   return o ? o.value : null;
 }
+// Inkjet-family lines carry the real piece count inside the Specification text
+// ("… 50 pcs …") while order_items.qty stays 1. Surface it as the quantity.
+function pcsOf(options: { label: string; value: string }[]): string | null {
+  for (const o of options) {
+    const m = /(\d+)\s*pcs\b/i.exec(o.value || "");
+    if (m) return `${m[1]} pcs`;
+  }
+  return null;
+}
 function metresOf(v: string | null): number | null {
   if (!v) return null;
   const m = /([\d.]+)/.exec(v);
@@ -1430,7 +1439,7 @@ export default function AdminOrders() {
                         })()}
                         {l.refundedAt && <div className="adm-line-opts"><span style={{ color: "#9fe6c0" }}>Refunded RM {money(l.total)}</span></div>}
                       </td>
-                      <td className="adm-num">{optValue(l.options, "Qty") || l.quantity}</td>
+                      <td className="adm-num">{optValue(l.options, "Qty") || pcsOf(l.options) || l.quantity}</td>
                       <td className={`adm-num adm-mono${done ? " " : ""}`} style={done ? { textDecoration: "line-through", opacity: 0.6 } : undefined}>{money(l.total)}</td>
                       <td>
                         <select
@@ -1696,7 +1705,7 @@ export default function AdminOrders() {
                               </div>
                             )}
                           </td>
-                          <td className="adm-num">{optValue(l.options, "Qty") || l.quantity || "—"}</td>
+                          <td className="adm-num">{optValue(l.options, "Qty") || pcsOf(l.options) || l.quantity || "—"}</td>
                           <td className="adm-num adm-mono">{money(l.total)}</td>
                         </tr>
                       ))}
