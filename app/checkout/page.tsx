@@ -37,6 +37,15 @@ function metaToOptions(meta?: string): { label: string; value: string }[] {
 }
 
 type Artwork = { url: string; name: string };
+
+// Append the original display name so artwork downloads under its real name
+// (e.g. "FARM FRESH 1110 x 665 mm front.pdf") instead of the stored UUID.
+// The backend /uploads route honours ?name= to set Content-Disposition.
+function downloadHref(a: { url: string; name?: string }): string {
+  const name = (a.name || "artwork").trim();
+  const sep = a.url.includes("?") ? "&" : "?";
+  return `${a.url}${sep}name=${encodeURIComponent(name)}`;
+}
 type OrderItem = { label: string; meta?: string; qty: number; price: number; image?: string; href: string; spec?: Record<string, unknown>; artworks?: Artwork[]; requiresConfirmation?: boolean; boxupRecords?: { bbox: { xIn: number; yIn: number; wIn: number; hIn: number }; finishing?: string; color?: string }[] };
 type Address = {
   profile?: string; receiver?: string; mobile?: string; tel?: string;
@@ -244,7 +253,7 @@ export default function CheckoutPage() {
                       {it.artworks && it.artworks.length > 0 ? (
                         <span className="checkout-item-art">
                           🎨 {it.artworks.map((a, k) => (
-                            <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{a.name}{k < it.artworks!.length - 1 ? ", " : ""}</a>
+                            <a key={a.url} href={downloadHref(a)} target="_blank" rel="noreferrer">{a.name}{k < it.artworks!.length - 1 ? ", " : ""}</a>
                           ))}
                         </span>
                       ) : (

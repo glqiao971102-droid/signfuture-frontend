@@ -5,6 +5,15 @@ import { api, type ProductionJob } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import { canOperate } from "@/lib/adminPerms";
 
+// Append the original display name so the file downloads under its real name
+// (e.g. "FARM FRESH 1110 x 665 mm front.pdf") instead of the stored UUID.
+// The backend /uploads route honours this ?name= query to set Content-Disposition.
+function downloadHref(a: { url: string; name?: string }): string {
+  const name = (a.name || "artwork").trim();
+  const sep = a.url.includes("?") ? "&" : "?";
+  return `${a.url}${sep}name=${encodeURIComponent(name)}`;
+}
+
 /* ------------------------------------------------------------------ *
  * Production Kanban — one card per job (order item, e.g. 100049-1),
  * grouped into production-stage columns. Each card shows a due date
@@ -1051,7 +1060,7 @@ function JobModal({
         {arts.length > 0 && (
           <div className="prod-modal-arts">
             {arts.map((a, i) => (
-              <a key={i} href={a.url} target="_blank" rel="noreferrer" className="adm-edit-link">
+              <a key={i} href={downloadHref(a)} target="_blank" rel="noreferrer" className="adm-edit-link">
                 ↓ {a.name || "Artwork"}
               </a>
             ))}

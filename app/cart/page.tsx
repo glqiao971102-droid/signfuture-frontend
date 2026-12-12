@@ -23,6 +23,15 @@ function piecesFrom(text?: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
+// Append the original display name so artwork downloads under its real name
+// (e.g. "FARM FRESH 1110 x 665 mm front.pdf") instead of the stored UUID.
+// The backend /uploads route honours ?name= to set Content-Disposition.
+function downloadHref(a: { url: string; name?: string }): string {
+  const name = (a.name || "artwork").trim();
+  const sep = a.url.includes("?") ? "&" : "?";
+  return `${a.url}${sep}name=${encodeURIComponent(name)}`;
+}
+
 // Nothing includes delivery. Delivery is arranged on request via the consultant
 // (WhatsApp) — no fee is added at checkout; the consultant confirms it separately.
 const SHIPPING = [
@@ -340,7 +349,7 @@ export default function CartPage() {
                             <ul className="cart-art-list">
                               {item.artworks.map((a) => (
                                 <li key={a.url}>
-                                  <a href={a.url} target="_blank" rel="noreferrer">🎨 {a.name}</a>
+                                  <a href={downloadHref(a)} target="_blank" rel="noreferrer">🎨 {a.name}</a>
                                 </li>
                               ))}
                             </ul>
