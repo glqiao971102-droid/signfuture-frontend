@@ -39,7 +39,21 @@
     var inp = opt.querySelector && opt.querySelector("input");
     return inp ? inp.value : null;
   }
-  function nOf(opt) { var k = keyOf(opt); return (k && MAP[k]) ? MAP[k] : null; }
+  function nOf(opt) {
+    var k = keyOf(opt);
+    if (k && MAP[k]) return MAP[k];
+    // React product pages (.xprod-collect-opt) use a value-less radio, so derive
+    // the working-day count from the tile's board image filename instead
+    // (collect-2/3/4-working-days.png, collect-next-working-days.png).
+    var img = opt.querySelector && opt.querySelector("img");
+    var src = img && (img.getAttribute("src") || img.src || "");
+    if (src) {
+      if (/collect-next-working/i.test(src)) return 1;
+      var m = src.match(/collect-(\d+)-working/i);
+      if (m) return Number(m[1]);
+    }
+    return null;
+  }
   function estOf(n) { return (DATA && DATA.estimates && DATA.estimates[n]) ? DATA.estimates[n] : null; }
   function esc(s) { var d = document.createElement("div"); d.textContent = (s == null ? "" : String(s)); return d.innerHTML; }
   function fmtToday() {
@@ -149,13 +163,13 @@
   document.addEventListener("click", function (e) {
     var t = e.target;
     if (!t || !t.closest) return;
-    var opt = t.closest(".collect-date-option");
+    var opt = t.closest(".collect-date-option, .xprod-collect-opt");
     if (!opt || opt.classList.contains("is-disabled")) return;
     openPop(opt);
     // Magnifier/zoom cue inside the tile: suppress the app's own image preview so
-    // ours is the only popup. Covers the static apps / box-up (.image-zoom-button)
-    // and neon (.collect-date-zoom).
-    if (t.closest(".image-zoom-button") || t.closest(".collect-date-zoom")) { e.stopPropagation(); }
+    // ours is the only popup. Covers the static apps / box-up (.image-zoom-button),
+    // neon (.collect-date-zoom) and the React product pages (.xprod-zoom).
+    if (t.closest(".image-zoom-button") || t.closest(".collect-date-zoom") || t.closest(".xprod-zoom")) { e.stopPropagation(); }
   }, true);
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", load);
