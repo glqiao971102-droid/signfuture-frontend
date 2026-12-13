@@ -17,10 +17,10 @@ const PRODUCT_HREF = "/catalog/acrylic-sheet";
 
 // Options from the old Sign Future Acrylic Sheet product page.
 const MATERIAL = [
-  { label: "Acrylic Clear (000) (Casting)", img: "/products/acrylic/clear.svg" },
-  { label: "Acrylic Solid White (402) (Casting)", img: "/products/acrylic/white.svg" },
-  { label: "Acrylic Lightbox White (433) (Casting)", img: "/products/acrylic/lightbox-white.svg" },
-  { label: "Acrylic Solid Black (502) (Casting)", img: "/products/acrylic/black.svg" },
+  { label: "Acrylic Clear (000) (Casting)", img: "/products/acrylic/clear.jpg" },
+  { label: "Acrylic Solid White (402) (Casting)", img: "/products/acrylic/white.jpg" },
+  { label: "Acrylic Lightbox White (433) (Casting)", img: "/products/acrylic/lightbox-white.jpg" },
+  { label: "Acrylic Solid Black (502) (Casting)", img: "/products/acrylic/black.jpg" },
 ];
 const FINISHING = ["Die Cut", "Die Cut + UV Printing"];
 // Thickness depends on the acrylic type: Clear has the full range, others only 3mm/6mm.
