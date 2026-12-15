@@ -615,9 +615,17 @@ export const api = {
     return request<{ balance: number; currency: string }>("/api/v1/wallet");
   },
 
-  transactions(page = 1, perPage = 20, type?: "credit" | "debit") {
+  transactions(
+    page = 1,
+    perPage = 20,
+    type?: "credit" | "debit",
+    // Reload Status passes this to list genuine top-ups only, hiding
+    // order-derived credits (refunds / reversed charges / cancellations).
+    topupOnly = false,
+  ) {
     const qs = new URLSearchParams({ page: String(page), perPage: String(perPage) });
     if (type) qs.set("type", type);
+    if (topupOnly) qs.set("topupOnly", "1");
     return request<Paginated<WalletTransaction>>(`/api/v1/wallet/transactions?${qs}`);
   },
 

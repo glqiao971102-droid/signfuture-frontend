@@ -104,7 +104,9 @@ export default function ReloadList() {
   const load = useCallback(async (p: number) => {
     setLoading(true);
     try {
-      const res = await api.transactions(p, PER_PAGE, "credit");
+      // Reload Status lists wallet top-ups only — hide order-derived credits
+      // (refunds, reversed charges, cancellations) with topupOnly.
+      const res = await api.transactions(p, PER_PAGE, "credit", true);
       setRows(res.data);
       setLastPage(res.meta.lastPage);
       setTotal(res.meta.total);
