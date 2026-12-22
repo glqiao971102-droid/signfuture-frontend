@@ -86,7 +86,6 @@ export default function PvcFoamboardProduct() {
   const [agreed, setAgreed] = useState(false);
   const [artwork, setArtwork] = useState("");
   const [artworkFile, setArtworkFile] = useState<File | null>(null);
-  const [artworkQty, setArtworkQty] = useState("");
   const [draft, setDraft] = useState<DraftPaperCfg | null>(null);
   const [added, setAdded] = useState(false);
   const [viewerSrc, setViewerSrc] = useState<string | null>(null);
@@ -150,7 +149,7 @@ export default function PvcFoamboardProduct() {
     // Made-to-order CNC-cut product — deliverable, even though cross-listed under Materials.
     const draftMeta = draft?.enabled ? ` · Draft Size: ${draftSizeLabel(draft)} · Draft Scale: ${draft.scale}` : "";
     const draftSpec = draft?.enabled ? { draftPaper: { width: draft.width, height: draft.height, unit: draft.unit } } : {};
-    add({ artworks: artworks.length ? artworks : undefined, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/pvc-foamboard-hero.png", deliverable: true, tierPrices: tierTotals, spec: { pricer: "lookup", key: "pvc-foamboard", path: [finishKey, thickKey, sizeKey], collect, qty, ...draftSpec }, meta: `Material: PVC Foamboard · Thickness: ${thickness} · Size: ${sizeOpt.label} · Finishing: ${finishing} · Qty: ${qty} · Artwork: ${artworkQty}${draftMeta} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
+    add({ artworks: artworks.length ? artworks : undefined, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/pvc-foamboard-hero.png", deliverable: true, tierPrices: tierTotals, spec: { pricer: "lookup", key: "pvc-foamboard", path: [finishKey, thickKey, sizeKey], collect, qty, ...draftSpec }, meta: `Material: PVC Foamboard · Thickness: ${thickness} · Size: ${sizeOpt.label} · Finishing: ${finishing} · Qty: ${qty}${draftMeta} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -203,8 +202,6 @@ export default function PvcFoamboardProduct() {
           <RemarkField value={remark} onChange={setRemark} />
 
           <ArtworkUpload
-            qty={artworkQty}
-            onQty={setArtworkQty}
             fileName={artwork}
             onFile={(f) => { setArtworkFile(f); setArtwork(f?.name ?? ""); }}
           />
@@ -302,7 +299,7 @@ export default function PvcFoamboardProduct() {
                 <span>I agree to the <a href="#" onClick={(e) => e.preventDefault()}>Terms and Conditions</a></span>
               </label>
 
-              <button type="button" className="xprod-addcart" disabled={!agreed || !artworkQty || !artwork || draftIncomplete(draft)} onClick={addToCart}>
+              <button type="button" className="xprod-addcart" disabled={!agreed || !artwork || draftIncomplete(draft)} onClick={addToCart}>
                 Add to Cart
               </button>
 

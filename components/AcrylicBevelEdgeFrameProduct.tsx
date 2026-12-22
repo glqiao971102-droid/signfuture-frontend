@@ -139,7 +139,6 @@ export default function AcrylicBevelEdgeFrameProduct() {
   const [agreed, setAgreed] = useState(false);
   const [artwork, setArtwork] = useState("");
   const [artworkFile, setArtworkFile] = useState<File | null>(null);
-  const [artworkQty, setArtworkQty] = useState("");
   const [added, setAdded] = useState(false);
   const [viewerSrc, setViewerSrc] = useState<string | null>(null);
   const [collectDates, setCollectDates] = useState<Record<string, string>>({});
@@ -192,7 +191,7 @@ export default function AcrylicBevelEdgeFrameProduct() {
         artworks = [{ url: __up.url, name: artworkFile.name }];
       } catch { /* keep going; artwork can be re-attached later */ }
     }
-    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/acrylic-bevel-edge-frame-hero.png", meta: `Material: ${material} · Thickness: ${thickness} · Size: ${sizeOpt.label} · Finishing: ${finishing} · Qty: ${qty} · Artwork: ${artworkQty} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
+    add({ artworks, label: PRODUCT_NAME, href: PRODUCT_HREF, price: total, image: "/products/acrylic-bevel-edge-frame-hero.png", meta: `Material: ${material} · Thickness: ${thickness} · Size: ${sizeOpt.label} · Finishing: ${finishing} · Qty: ${qty} · ${collectOpt.label} · Remark: ${remark.trim() || "—"}` });
     setAdded(true);
   };
 
@@ -287,8 +286,6 @@ export default function AcrylicBevelEdgeFrameProduct() {
           <RemarkField value={remark} onChange={setRemark} />
 
           <ArtworkUpload
-            qty={artworkQty}
-            onQty={setArtworkQty}
             fileName={artwork}
             onFile={(f) => { setArtworkFile(f); setArtwork(f?.name ?? ""); }}
           />
@@ -376,7 +373,7 @@ export default function AcrylicBevelEdgeFrameProduct() {
                 <span>I agree to the <a href="#" onClick={(e) => e.preventDefault()}>Terms and Conditions</a></span>
               </label>
 
-              <button type="button" className="xprod-addcart" disabled={!agreed || !artworkQty || !artwork} onClick={addToCart}>
+              <button type="button" className="xprod-addcart" disabled={!agreed || !artwork} onClick={addToCart}>
                 Add to Cart
               </button>
 
