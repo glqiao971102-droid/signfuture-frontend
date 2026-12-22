@@ -3,7 +3,7 @@
 // uses pdfium-WASM rasterization (same engine as the original pypdfium2).
 import { extractPdf } from "@/lib/pdf/extract";
 import { renderPageRgb, type RenderedPage } from "@/lib/pdf/pdfium";
-import { rasterWordDimensions, rasterContentBbox, recordsFromSpec, recordsFromImageLogos, ledLengthForBox, type RasterEntry, type SpecItem } from "@/lib/boxup/raster";
+import { rasterWordDimensions, rasterContentBbox, recordsFromSpec, recordsFromImageLogos, ledLengthForBox, findUncoveredRegions, type RasterEntry, type SpecItem, type UncoveredRegion } from "@/lib/boxup/raster";
 import { ocrRelabel } from "@/lib/boxup/ocr";
 import {
   PdfPathAnalyzer,
@@ -49,6 +49,9 @@ export type BoxupArtboard = {
   original_preview_url: string | null;
   artwork_preview_url: string | null;
   line_preview_url: string | null;
+  // Coverage safety-net: ink regions on this artboard that no detected record
+  // box covers (a probable dropped/under-counted glyph). Advisory only.
+  uncovered_regions: UncoveredRegion[];
 };
 type BoxupDesign = {
   name: string;
@@ -86,6 +89,10 @@ export type BoxupResult = {
   original_preview_url: string | null;
   artwork_preview_url: string | null;
   line_preview_url: string | null;
+  // Coverage safety-net (page 1 for the top-level result) + a page-wide flag so
+  // the UI can show one advisory banner when any artboard has a suspect region.
+  uncovered_regions: UncoveredRegion[];
+  coverage_warning: boolean;
 };
 
 // Detection resolution is chosen per page. A ~1.2in letter at 72 DPI (scale 1.0)
@@ -593,6 +600,21 @@ export async function analyzeBoxup(bytes: Uint8Array, fileName: string, measurem
       outlineLetterDimensions((pageFills.length ? pageFills : pageStrokes) as { bbox: Bbox }[], scale, pageContentBbox);
     const artboardOutlineM = applyOutlineLengths(letters, pageContours, page.width_pt, page.height_pt, pageContentBbox, scale);
     applyLedLengths(letters, rendered.get(pageNumber) || null, renderScales.get(pageNumber) || 1.0, scale);
+    // Coverage safety-net: flag any real-size ink the detected records don't cover.
+    // `letters` here is the SAME list this artboard prices (single-design mode), so
+    // the check matches what is charged. One call covers the spec, image-logo and
+    // main detection paths uniformly.
+    const artboardPage = rendered.get(pageNumber) || null;
+    let artboardUncovered: UncoveredRegion[] = [];
+    if (artboardPage) {
+      // The advisory must NEVER break the priced upload: a pathological artboard
+      // could throw (e.g. an allocation RangeError), so swallow it like LED lengths.
+      try {
+        artboardUncovered = findUncoveredRegions(artboardPage, letters, renderScales.get(pageNumber) || 1.0, scale);
+      } catch {
+        artboardUncovered = [];
+      }
+    }
     artboards.push({
       name: `Artboard ${pageNumber}`,
       page: pageNumber,
@@ -610,6 +632,7 @@ export async function analyzeBoxup(bytes: Uint8Array, fileName: string, measurem
       original_preview_url: single ? (buildArtworkCrop(rendered.get(pageNumber) || null, pageContentBbox, page.height_pt, renderScales.get(pageNumber) || 1.0, 560, true)?.url ?? null) : null,
       artwork_preview_url: single ? (buildArtworkCrop(rendered.get(pageNumber) || null, [0, 0, page.width_pt, page.height_pt], page.height_pt, renderScales.get(pageNumber) || 1.0, 560, colorPreview)?.url ?? null) : null,
       line_preview_url: single ? buildLinePreview(pageStrokes, pageContentBbox) : null,
+      uncovered_regions: artboardUncovered,
     });
   }
 
@@ -648,6 +671,8 @@ export async function analyzeBoxup(bytes: Uint8Array, fileName: string, measurem
     original_preview_url: buildArtworkCrop(rendered.get(1) || null, page1Content, pages[0]?.height_pt ?? 0, renderScales.get(1) || 1.0, 560, true)?.url ?? null,
     artwork_preview_url: buildArtworkCrop(rendered.get(1) || null, [0, 0, pages[0]?.width_pt ?? 0, pages[0]?.height_pt ?? 0], pages[0]?.height_pt ?? 0, renderScales.get(1) || 1.0)?.url ?? null,
     line_preview_url: buildLinePreview(analyzer.strokes, page1Content),
+    uncovered_regions: (artboards.find((a) => a.page === 1) || artboards[0])?.uncovered_regions ?? [],
+    coverage_warning: artboards.some((a) => a.uncovered_regions.length > 0),
   };
 }
 

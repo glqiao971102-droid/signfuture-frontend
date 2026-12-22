@@ -793,6 +793,199 @@ export function rasterWordDimensions(page: RenderedPage, measurementScale = 1.0,
   return entries.slice(0, maxItems);
 }
 
+// ── Coverage safety-net ─────────────────────────────────────────────────────
+// A record can be silently DROPPED by any of the merge/filter passes above (the
+// 0.25in keep floor, the 120-item cap, a failed glyph-cell merge, tight-trim
+// discard, a frame drop, dedup, …). Instead of chasing each cause, this does a
+// cause-agnostic check: it recomputes "ink" from the rendered pixels and
+// subtracts EVERY kept record's box — any ink left over that is big enough to be
+// a priced record is almost certainly a glyph we failed to count, so we flag it.
+// It reuses the detector's OWN ink test and keep rule, so it can never warn about
+// anything the pipeline would itself legitimately drop. Sealed white counters /
+// holes / logo interiors are >=245 (never ink), so they never false-positive.
+export type UncoveredRegion = {
+  bbox_in: { x_in: number; y_in: number; width_in: number; height_in: number };
+  width_in: number;
+  height_in: number;
+  highlight_pct: { left: number; top: number; width: number; height: number } | null;
+};
+
+export function findUncoveredRegions(
+  page: RenderedPage,
+  letters: { bbox_in?: { x_in: number; y_in: number; width_in: number; height_in: number } | null }[],
+  renderScale: number,
+  measurementScale: number,
+): UncoveredRegion[] {
+  const { width: W, height: H, rgb } = page;
+  if (!(W > 0 && H > 0) || !(renderScale > 0) || !(measurementScale > 0)) return [];
+  const k = (renderScale * POINTS_PER_INCH) / measurementScale; // real inches -> render px (same as applyLedLengths)
+  if (!(k > 0)) return [];
+
+  // Tunables — all in one place for calibration. Defaults mirror the detector's
+  // own keep rule (raster.ts keep gate) so the net stays as quiet as the pipeline.
+  const DILATE_IN = 0.05; // grow each record box by the house slack (recInRect) so AA fringe / tight-trim never leaks ink
+  const MIN_BOTH_IN = 0.25; // a region >=0.25in both ways …
+  const MIN_LONG_IN = 0.6, MIN_SHORT_IN = 0.1; // … OR a long-thin bar
+  const MIN_PX = 4; // absolute floor (mirrors the detector's >=4px candidate floor) so sub-pixel noise can't pass at large measurementScale
+  const MIN_FILL_FRAC = 0.08; // a region whose ink barely fills its bbox is a crop-mark / frame outline, not a glyph
+  const MAX_AREA_FRAC = 0.4; // a blob covering >40% of the page is an opaque background (pdfium blackens it), not a missed glyph
+  const MERGE_GAP_IN = 0.4; // reassemble a glyph's own strokes (vertical stroke separation reaches ~0.4in on large CJK); the directional keep-pair guard below stops separate side-by-side letters fusing
+  const MAX_COMPONENTS = 4000; // pathological-fragmentation guard (halftone / stipple / scan-noise): above this, skip the net rather than block the event loop (mirrors the detector's fillBoxes cap)
+  const MAX_REGIONS = 20;
+  const pageArea = W * H;
+  const minAreaPx = Math.max(MIN_PX * MIN_PX, Math.round(0.03 * k * (0.03 * k))); // drop true specks before the merge, but keep real stroke fragments so a shattered glyph can still reassemble
+
+  // 1) Ink mask — identical test to detection.
+  const ink = new Uint8Array(pageArea);
+  for (let p = 0, j = 0; p < pageArea; p++, j += 3) if (rgb[j] < 245 || rgb[j + 1] < 245 || rgb[j + 2] < 245) ink[p] = 1;
+
+  // 2) Covered mask — every detected record's (dilated) box blocks leftover, so a
+  //    record's AA fringe / tight-trim slack never leaks. Flood SEEDS, though, come
+  //    ONLY from ink inside the UN-dilated box (pass 1): seeding from the dilated mask
+  //    would let the 0.05in margin drag a SEPARATE neighbour glyph that merely passes
+  //    within 0.05in into 'covered' through the flood, hiding a real miss.
+  const dilatePx = Math.max(2, Math.round(DILATE_IN * k));
+  const covered = new Uint8Array(pageArea);
+  const stack = new Int32Array(pageArea);
+  const maxX = W - 1, maxY = H - 1;
+  let sp = 0;
+  // pass 1 — flood seeds: ink inside the UN-dilated record box only (deduped via `covered`).
+  for (const L of letters) {
+    const b = L && L.bbox_in;
+    if (!b) continue;
+    const sx1 = Math.max(0, Math.min(maxX, Math.round(b.x_in * k)));
+    const sy1 = Math.max(0, Math.min(maxY, Math.round(b.y_in * k)));
+    const sx2 = Math.max(0, Math.min(maxX, Math.round((b.x_in + b.width_in) * k)));
+    const sy2 = Math.max(0, Math.min(maxY, Math.round((b.y_in + b.height_in) * k)));
+    if (sx2 < sx1 || sy2 < sy1) continue;
+    for (let y = sy1; y <= sy2; y++) { const base = y * W; for (let x = sx1; x <= sx2; x++) { const p = base + x; if (ink[p] && !covered[p]) { covered[p] = 1; stack[sp++] = p; } } }
+  }
+  // pass 2 — paint the DILATED box as covered (subtraction margin; NOT a flood seed).
+  for (const L of letters) {
+    const b = L && L.bbox_in;
+    if (!b) continue;
+    const rx1 = Math.max(0, Math.min(maxX, Math.round(b.x_in * k) - dilatePx));
+    const ry1 = Math.max(0, Math.min(maxY, Math.round(b.y_in * k) - dilatePx));
+    const rx2 = Math.max(0, Math.min(maxX, Math.round((b.x_in + b.width_in) * k) + dilatePx));
+    const ry2 = Math.max(0, Math.min(maxY, Math.round((b.y_in + b.height_in) * k) + dilatePx));
+    if (rx2 < rx1 || ry2 < ry1) continue;
+    for (let y = ry1; y <= ry2; y++) { const base = y * W; for (let x = rx1; x <= rx2; x++) covered[base + x] = 1; }
+  }
+
+  // 3) Extend coverage THROUGH connected ink from those seeds. Any ink 8-connected to
+  //    a record's UN-dilated box belongs to that record — e.g. a logo's legs / tail /
+  //    mane rendered outside the tight body-band box it stores — so it must NOT be
+  //    flagged. A genuinely dropped glyph is not ink-connected to any record's box, so
+  //    it survives as leftover. (A glyph that physically TOUCHES a counted record is
+  //    absorbed — an accepted blind spot, same family as the detector's own merges.)
+  while (sp > 0) {
+    const q = stack[--sp]; const x = q % W, y = (q / W) | 0;
+    for (let dy = -1; dy <= 1; dy++) { const ny = y + dy; if (ny < 0 || ny >= H) continue;
+      for (let dx = -1; dx <= 1; dx++) { const nx = x + dx; if (nx < 0 || nx >= W || (!dx && !dy)) continue;
+        const np = ny * W + nx; if (ink[np] && !covered[np]) { covered[np] = 1; stack[sp++] = np; } } }
+  }
+
+  // 4) Leftover = ink not covered (reused as the visited mask during the CCL below).
+  const leftover = new Uint8Array(pageArea);
+  for (let p = 0; p < pageArea; p++) leftover[p] = ink[p] && !covered[p] ? 1 : 0;
+
+  // 5) 8-connected components over the leftover ink → raw blobs. Specks are dropped
+  //    inline (so noise never reaches the O(n^2) merge) and the blob count is hard-
+  //    capped: a finely-fragmented upload (halftone / stipple / scan noise outside
+  //    every record) bails the advisory rather than blocking analysis for the user.
+  type Blob = { x0: number; y0: number; x1: number; y1: number; area: number; keep: boolean };
+  const comps: Blob[] = [];
+  let bail = false;
+  for (let s = 0; s < pageArea && !bail; s++) {
+    if (!leftover[s]) continue;
+    sp = 0; stack[sp++] = s; leftover[s] = 0;
+    let x0 = W, y0 = H, x1 = -1, y1 = -1, area = 0;
+    while (sp > 0) {
+      const q = stack[--sp]; const x = q % W, y = (q / W) | 0;
+      area++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) { const ny = y + dy; if (ny < 0 || ny >= H) continue;
+        for (let dx = -1; dx <= 1; dx++) { const nx = x + dx; if (nx < 0 || nx >= W || (!dx && !dy)) continue;
+          const np = ny * W + nx; if (leftover[np]) { leftover[np] = 0; stack[sp++] = np; } } }
+    }
+    if (x1 < x0 || y1 < y0 || area < minAreaPx) continue;
+    const cwIn = (x1 - x0 + 1) / k, chIn = (y1 - y0 + 1) / k;
+    const cLong = Math.max(cwIn, chIn), cShort = Math.min(cwIn, chIn);
+    const compKeep = (cwIn >= MIN_BOTH_IN && chIn >= MIN_BOTH_IN) || (cLong >= MIN_LONG_IN && cShort >= MIN_SHORT_IN);
+    comps.push({ x0, y0, x1, y1, area, keep: compKeep });
+    if (comps.length > MAX_COMPONENTS) bail = true;
+  }
+  if (bail) return []; // pathological fragmentation — skip the advisory, never block the priced upload
+
+  // 6) Merge blobs that sit close together — a shattered glyph's OWN strokes — so a
+  //    missed character surfaces as one region, not a scatter of sub-strokes. Two
+  //    guards keep SEPARATE dropped letters apart: (a) two blobs that each pass the
+  //    keep rule fuse only when stacked (strong horizontal overlap = one character's
+  //    vertically-separated strokes), never side by side on a line; (b) a sub-keep
+  //    shard (a dot / accent / CJK radical) may attach to a neighbour but must never
+  //    BRIDGE two groups that each already contain a countable blob — union-find is
+  //    transitive, so an A-shard-B chain would otherwise re-fuse two separate letters.
+  //    comps is capped above, so this O(n^2) pass is bounded.
+  const gapPx = Math.max(dilatePx, Math.round(MERGE_GAP_IN * k));
+  const parent = comps.map((_, i) => i);
+  const rootHasKeep = comps.map((c) => c.keep);
+  const find = (i: number): number => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+  for (let i = 0; i < comps.length; i++) {
+    for (let j = i + 1; j < comps.length; j++) {
+      const a = comps[i], b = comps[j];
+      const gapX = Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1);
+      const gapY = Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1);
+      if (gapX > gapPx || gapY > gapPx) continue; // too far apart to be one glyph
+      const ra = find(i), rb = find(j);
+      if (ra === rb) continue;
+      if (a.keep && b.keep) {
+        const overlapX = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+        const minW = Math.min(a.x1 - a.x0, b.x1 - b.x0) + 1;
+        if (overlapX < 0.5 * minW) continue; // side-by-side countable letters → keep separate
+      } else if (rootHasKeep[ra] && rootHasKeep[rb]) {
+        continue; // a sub-keep shard must not bridge two already-countable groups
+      }
+      parent[rb] = ra;
+      rootHasKeep[ra] = rootHasKeep[ra] || rootHasKeep[rb];
+    }
+  }
+  const groups = new Map<number, Blob>();
+  comps.forEach((c, i) => {
+    const r = find(i);
+    const g = groups.get(r);
+    if (!g) groups.set(r, { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, area: c.area, keep: c.keep });
+    else { g.x0 = Math.min(g.x0, c.x0); g.y0 = Math.min(g.y0, c.y0); g.x1 = Math.max(g.x1, c.x1); g.y1 = Math.max(g.y1, c.y1); g.area += c.area; }
+  });
+
+  // 7) Gate each merged region with the detector's OWN keep rule + FP guards.
+  const content = contentArtBboxPx(page);
+  const regions: UncoveredRegion[] = [];
+  for (const g of groups.values()) {
+    const wPx = g.x1 - g.x0 + 1, hPx = g.y1 - g.y0 + 1;
+    if (wPx < MIN_PX || hPx < MIN_PX) continue; // absolute px floor
+    if (wPx >= 0.85 * W && hPx >= 0.85 * H) continue; // frame / full-canvas
+    if (wPx * hPx > MAX_AREA_FRAC * pageArea) continue; // opaque full-page background
+    const wIn = wPx / k, hIn = hPx / k;
+    const longIn = Math.max(wIn, hIn), shortIn = Math.min(wIn, hIn);
+    const keep = (wIn >= MIN_BOTH_IN && hIn >= MIN_BOTH_IN) || (longIn >= MIN_LONG_IN && shortIn >= MIN_SHORT_IN);
+    if (!keep) continue;
+    if (g.area / (wPx * hPx) < MIN_FILL_FRAC) continue; // thin outline / crop-mark
+    let highlight_pct: UncoveredRegion["highlight_pct"] = null;
+    if (content) {
+      const [cx1, cy1, cx2, cy2] = content;
+      const cw = Math.max(1, cx2 - cx1 + 1), ch = Math.max(1, cy2 - cy1 + 1);
+      highlight_pct = { left: (g.x0 - cx1) / cw, top: (g.y0 - cy1) / ch, width: wPx / cw, height: hPx / ch };
+    }
+    regions.push({
+      bbox_in: { x_in: g.x0 / k, y_in: g.y0 / k, width_in: wIn, height_in: hIn },
+      width_in: wIn,
+      height_in: hIn,
+      highlight_pct,
+    });
+    if (regions.length >= MAX_REGIONS) break;
+  }
+  return regions;
+}
+
 export function rasterContentBbox(page: RenderedPage, renderScale = 1.0): Bbox | null {
   const { width, height, rgb } = page;
   const scale = renderScale || 2.0;
