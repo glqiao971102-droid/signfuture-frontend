@@ -24,6 +24,8 @@ const LABEL: Record<string, string> = {
   products: "Products",
   "sales-listing": "Sales Listing",
   installations: "Installations",
+  "crm-leads": "CRM — Leads",
+  "crm-inbox": "CRM — Inbox",
   visitors: "Visitors",
   "production-overview": "Production Overview",
   "production-flow": "Production Flow (Kanban)",

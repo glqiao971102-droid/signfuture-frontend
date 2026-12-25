@@ -46,6 +46,16 @@ const NAV: NavItem[] = [
   { href: "/admin/tiers", label: "Membership", icon: "★", section: "tiers" },
   { href: "/admin/agent-logins", label: "Agent Logins", icon: "🔐", section: "agent-logins" },
   { href: "/admin/installations", label: "Installations", icon: "⚒", section: "installations" },
+  {
+    href: "/admin/crm",
+    label: "CRM",
+    icon: "💬",
+    section: "crm-inbox",
+    children: [
+      { view: "inbox", label: "Inbox", section: "crm-inbox" },
+      { view: "leads", label: "Leads", section: "crm-leads" },
+    ],
+  },
   { href: "/admin/products", label: "Products", icon: "▦", section: "products" },
   { href: "/admin/product-pricing", label: "Product Pricing", icon: "＄", section: "products" },
   {
@@ -83,6 +93,7 @@ function sectionForPath(path: string): string | string[] | null {
   if (path.startsWith("/admin/tiers")) return "tiers";
   if (path.startsWith("/admin/agent-logins")) return "agent-logins";
   if (path.startsWith("/admin/installations")) return "installations";
+  if (path.startsWith("/admin/crm")) return ["crm-leads", "crm-inbox"];
   if (path.startsWith("/admin/products") || path.startsWith("/admin/product-pricing")) return "products";
   if (path.startsWith("/admin/sales-listing")) return "sales-listing";
   if (path.startsWith("/admin/dashboard")) return "dashboard";
@@ -98,6 +109,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     "/admin/sales-listing": pathname.startsWith("/admin/sales-listing"),
     "/admin/production":
       pathname.startsWith("/admin/production") || pathname.startsWith("/admin/3d-nesting"),
+    "/admin/crm": pathname.startsWith("/admin/crm"),
   }));
   const toggleMenu = (href: string) =>
     setOpenMenus((m) => ({ ...m, [href]: !(m[href] ?? false) }));

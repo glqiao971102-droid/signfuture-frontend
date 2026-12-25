@@ -377,6 +377,222 @@ type SessionResponse = {
   user: MemberProfile;
 };
 
+// ==== CRM lead-capture core: types ====
+export type CrmLinkedDevice = { name: string; platform: string; lastActive: string | null; status: string };
+export type CrmNumber = {
+  id: number; phoneNumber: string; displayName: string | null;
+  assignedEmployeeId: number | null; assignedEmployeeName: string | null; department: string | null;
+  connectionStatus: string; apiStatus: string; apiProvider: string | null;
+  linkedDevices: CrmLinkedDevice[]; unansweredCount: number; avgResponseMinutes: number | null;
+  lastSyncAt: string | null; active: boolean; notes: string | null;
+  totalLeads: number; linkedOmsJobs: number; monthlyRevenue: number;
+};
+export type CrmEmployee = { id: number | null; name: string };
+export type CrmNumberList = {
+  data: CrmNumber[];
+  summary: { total: number; connected: number; disconnected: number; integrated: number; unanswered: number; totalLeads: number };
+  options: { connection: string[]; apiStatus: string[] };
+  syncNote: string;
+};
+export type CrmNumberAssignmentRow = {
+  id: number; action: string; employeeName: string | null; department: string | null;
+  reason: string | null; previousEmployeeName: string | null; authorizedByName: string | null; at: string | null;
+};
+export type CrmNumberDetail = {
+  data: CrmNumber;
+  history: CrmNumberAssignmentRow[];
+  leads: { id: number; leadNo: string; customerName: string; status: string; owner: string | null; linkedOmsNo: string | null }[];
+  syncNote: string;
+};
+export type CrmLead = {
+  id: number; leadNo: string; customerName: string; customerPhone: string | null; company: string | null;
+  source: string | null; status: string; whatsappNumberId: number | null;
+  originalOwnerId: number | null; originalOwnerName: string | null;
+  currentOwnerId: number | null; currentOwnerName: string | null;
+  assignedAt: string | null; lastContactAt: string | null; nextFollowupAt: string | null;
+  estValue: number | null; linkedOmsNo: string | null; notes: string | null;
+  grade?: string | null; campaignId?: number | null; wonAt?: string | null; wonAmount?: number | null;
+  marketingConsent?: string; consentAt?: string | null; consentSource?: string | null;
+};
+export type CrmLeadOptions = {
+  statuses: { key: string; label: string }[]; sources: string[];
+  numbers: { id: number; phoneNumber: string; owner: string | null }[]; employees: CrmEmployee[];
+};
+export type CrmLeadList = { data: CrmLead[]; summary: { total: number; byStatus: Record<string, number> }; options: CrmLeadOptions };
+export type CrmDuplicateCluster = { key: string; by: string; value: string | null; leads: { id: number; leadNo: string; customer: string; phone: string | null; owner: string | null; status: string; source: string | null; linkedOmsNo: string | null; createdAt: string | null }[] };
+export type CrmDuplicateList = { data: CrmDuplicateCluster[]; count: number };
+export type CrmLeadEvent = {
+  id: number; type: string; from: string | null; to: string | null;
+  previousOwnerName: string | null; newOwnerName: string | null; reason: string | null;
+  authorizedByName: string | null; handoverNotes: string | null; actorName: string | null; at: string | null;
+};
+export type CrmLeadFile = { id: number; kind: string; name: string | null; url: string; at: string | null };
+export type CrmLeadDetail = {
+  data: CrmLead;
+  number: { id: number; phoneNumber: string; owner: string | null } | null;
+  jobs: { omsNo: string; customerName: string; sales: number; status: string; orderDate: string | null }[];
+  files?: CrmLeadFile[];
+  events: CrmLeadEvent[];
+};
+export type CrmSearchGroup = { type: string; label: string; view: string; items: { id: number | string; title: string; sub: string }[] };
+export type CrmSearchResult = { groups: CrmSearchGroup[] };
+
+// ---- CRM Phase 2: Mobile Inbox + tasks ----
+export type CrmConversationRow = {
+  id: number; leadId: number | null; whatsappNumberId: number | null;
+  customerName: string; customerPhone: string | null;
+  assignedEmployeeId: number | null; assignedEmployeeName: string | null;
+  status: string; lastMessageAt: string | null; lastMessagePreview: string | null;
+  lastMessageDirection: string | null; unreadCount: number; leadStatus: string | null;
+};
+export type CrmInboxList = { data: CrmConversationRow[]; summary: { total: number; open: number; unread: number }; employees: CrmEmployee[] };
+export type CrmChatAttachment = { name: string; url: string; type: string };
+export type CrmChatMessage = {
+  id: number; direction: string; body: string | null; attachments: CrmChatAttachment[];
+  channel: string; senderType: string; senderEmployeeId: number | null; senderName: string | null;
+  senderVerified: boolean; at: string | null;
+};
+export type CrmTask = {
+  id: number; leadId: number | null; conversationId: number | null; title: string;
+  dueDate: string | null; status: string; assignedEmployeeId: number | null;
+  assignedEmployeeName: string | null; notes: string | null; completedAt: string | null;
+};
+export type CrmThread = {
+  data: CrmConversationRow;
+  lead: { id: number; leadNo: string; status: string; source: string | null; currentOwnerName: string | null; estValue: number | null; nextFollowupAt: string | null } | null;
+  number: { id: number; phoneNumber: string } | null;
+  messages: CrmChatMessage[];
+  jobs: { omsNo: string; sales: number; status: string; orderDate: string | null }[];
+  quotations: { id: number; title: string; category: string; status: string; price: number | null; orderRef: string | null; quotedAt: string | null }[];
+  tasks: CrmTask[];
+};
+export type CrmTaskList = { data: CrmTask[]; employees: CrmEmployee[] };
+export type CrmNotifications = {
+  summary: { unreadConversations: number; openTasks: number; overdueTasks: number; dueToday: number };
+  items: { kind: string; severity: string; title: string; detail: string | null; at: string | null; conversationId?: number; taskId?: number }[];
+};
+
+// ---- CRM Phase 3: AI Conversation Risk Monitoring ----
+export type CrmRiskAlert = {
+  id: number; alertNo: string; category: string; categoryLabel: string; severity: string; language: string | null;
+  reviewStatus: string; reviewStatusLabel: string; customerName: string | null; whatsappNumber: string | null;
+  whatsappNumberId: number | null; assignedEmployeeId: number | null; assignedEmployeeName: string | null;
+  actualSenderName: string | null; actualSenderVerified: boolean; evidence: string | null; explanation: string | null;
+  matchedTerms: string[]; conversationId: number | null; leadId: number | null; messageId: number | null;
+  reviewedByName: string | null; reviewedAt: string | null; reviewNotes: string | null; at: string | null;
+};
+export type CrmRiskList = {
+  data: CrmRiskAlert[];
+  summary: { total: number; pending: number; byCategory: Record<string, number>; bySeverity: Record<string, number>; byStatus: Record<string, number> };
+  categories: { key: string; label: string; severity: string; desc: string }[];
+  severities: string[];
+  statuses: { key: string; label: string }[];
+  disclaimer: string;
+};
+export type CrmRiskDetail = {
+  data: CrmRiskAlert;
+  messages: { id: number; direction: string; body: string | null; channel: string; senderName: string | null; senderVerified: boolean; at: string | null; flagged: boolean }[];
+  lead: { id: number; leadNo: string; status: string; owner: string | null } | null;
+  disclaimer: string;
+};
+
+// ---- CRM Phase 4: Company Devices + Offboarding ----
+export type CrmDevice = {
+  id: number; deviceCode: string; deviceName: string; companyPhone: string | null; whatsappNumberId: number | null;
+  assignedEmployeeId: number | null; assignedEmployeeName: string | null; department: string | null; deviceModel: string | null;
+  assetStatus: string; registeredLinkedDevices: { name: string; platform: string; status: string }[];
+  handoverDate: string | null; returnDate: string | null; accessRevoked: boolean; revokedAt: string | null; notes: string | null; active: boolean;
+};
+export type CrmDeviceList = {
+  data: CrmDevice[];
+  summary: { total: number; inUse: number; inStorage: number; revoked: number; unassigned: number };
+  options: { assetStatus: string[] };
+  note: string;
+};
+export type CrmDeviceOptions = { employees: CrmEmployee[]; numbers: { id: number; phoneNumber: string }[] };
+export type CrmChecklistItem = { key: string; label: string; done: boolean; note: string | null; doneByName: string | null; doneAt: string | null };
+export type CrmOffboardingRow = {
+  id: number; offboardingNo: string; employeeName: string; department: string | null; reason: string | null;
+  lastWorkingDay: string | null; status: string; progress: string; progressPct: number; leadsReassigned: number; reassignToName: string | null; at: string | null;
+};
+export type CrmOffboarding = {
+  id: number; offboardingNo: string; employeeId: number | null; employeeName: string; department: string | null; reason: string | null;
+  lastWorkingDay: string | null; reassignToId: number | null; reassignToName: string | null; status: string;
+  checklist: CrmChecklistItem[]; progress: string; progressPct: number; leadsReassigned: number;
+  initiatedByName: string | null; completedAt: string | null; completedByName: string | null; notes: string | null; at: string | null;
+};
+export type CrmOffboardingList = {
+  data: CrmOffboardingRow[];
+  summary: { total: number; inProgress: number; completed: number };
+  checklist: { key: string; label: string }[]; reasons: string[]; employees: CrmEmployee[];
+};
+export type CrmOffboardingDetail = {
+  data: CrmOffboarding;
+  leads: { id: number; leadNo: string; customerName: string; status: string }[];
+  devices: { id: number; deviceCode: string; deviceName: string; companyPhone: string | null; assetStatus: string; returnDate: string | null; accessRevoked: boolean }[];
+  employees: CrmEmployee[];
+};
+
+// ---- CRM Phase 5: Overview (ERP integration dashboard) ----
+export type CrmOverview = {
+  sections: { leads: boolean; inbox: boolean; numbers: boolean; risk: boolean; devices: boolean };
+  pipeline?: { byStatus: Record<string, { count: number; value: number }>; totalLeads: number; totalValue: number; wonValue: number; openValue: number };
+  inbox?: { conversations: number; open: number; unread: number; openTasks: number; overdueTasks: number; dueToday: number };
+  numbers?: { total: number; connected: number; unanswered: number };
+  risk?: { total: number; pending: number; bySeverity: Record<string, number>; recent: { id: number; alertNo: string; category: string; severity: string; customerName: string | null; employee: string | null; reviewStatus: string }[] };
+  devices?: { total: number; inUse: number; revoked: number; offboardingsInProgress: number };
+  integration?: { linkedOmsJobs: number; linkedRevenue: number; monthRevenue: number };
+};
+
+// ---- CRM Phase 6: Lead Source Attribution & Marketing ROI ----
+export type CrmChannelStat = { leads: number; spend: number; clicks: number; impressions: number; cpc: number; ctr: number; clickToLeadPct: number; costPerLead: number; won: number; wonAmount: number; roas: number; conversionPct: number };
+export type CrmSourceReport = {
+  month: string;
+  totals: { leads: number; won: number; wonAmount: number; spend: number; clicks: number; impressions: number; costPerLead: number; cpc: number; roas: number };
+  bySource: { source: string; count: number; won: number; wonAmount: number }[];
+  channels: Record<string, CrmChannelStat>;
+  bySalesperson: { name: string; leads: number; won: number; wonAmount: number; sources: Record<string, number> }[];
+  cohortRevenue: { leads: number; wonThisMonth: number; wonLater: number; wonTotal: number; openValue: number };
+  followUp: { openLeads: number; neverFollowed: number; stale3: number; stale7: number; avgFollowUps: number; stale: { id: number; leadNo: string; customer: string; owner: string | null; source: string | null; grade: string | null; status: string; daysSince: number; followUps: number }[] };
+  note: string;
+};
+export type CrmSourceLeadRow = {
+  id: number; leadNo: string; customer: string; phone: string | null; source: string | null; campaign: string | null; campaignId: number | null;
+  grade: string | null; owner: string | null; status: string; createdAt: string | null; estValue: number | null;
+  wonAt: string | null; wonAmount: number | null; followUps: number; daysSinceFollowUp: number; lastFollowUpAt: string | null; neverFollowed: boolean;
+};
+export type CrmSourceLeadList = { data: CrmSourceLeadRow[]; options: { sources: string[]; grades: string[]; statuses: string[]; employees: CrmEmployee[] } };
+export type CrmCampaign = { id: number; name: string; channel: string; externalRef: string | null; objective: string | null; status: string; active: boolean; leads: number };
+export type CrmCampaignList = { data: CrmCampaign[]; channels: string[] };
+export type CrmAdSpendRow = { id: number; channel: string; campaignId: number | null; campaign: string | null; spend: number; impressions: number | null; clicks: number | null; leadsReported: number | null; notes: string | null };
+export type CrmAdSpendList = { month: string; data: CrmAdSpendRow[]; channels: string[] };
+export type CrmSourceMeta = { sources: string[]; grades: string[]; statuses: string[]; channels: string[]; campaigns: { id: number; name: string; channel: string }[]; employees: CrmEmployee[] };
+export type CrmTargetRow = { id: number | null; employeeName: string; employeeId: number | null; targetAmount: number; targetLeads: number | null; notes: string | null; actualRevenue: number; actualLeads: number; attainmentPct: number | null };
+export type CrmTargetList = { month: string; data: CrmTargetRow[]; team: { target: number; actual: number; attainmentPct: number | null }; employees: CrmEmployee[] };
+
+// ---- CRM: Customer 360 ----
+export type CrmCustomerRow = {
+  name: string; phone: string | null; leadCount: number; openLeads: number; wonCount: number; wonAmount: number;
+  sources: string[]; owners: string[]; grade: string | null; conversations: number; unread: number;
+  omsJobs: number; omsSales: number; orders: number; orderTotal: number; revenue: number; lastActivityAt: string | null;
+};
+export type CrmCustomerList = { data: CrmCustomerRow[]; summary: { customers: number; totalRevenue: number } };
+// ---- CRM: Calendar + Audit log ----
+export type CrmCalendarEvent = { kind: string; id: number; title: string; owner: string | null; status: string; done?: boolean; leadNo?: string; date: string };
+export type CrmCalendar = { month: string; events: Record<string, CrmCalendarEvent[]>; summary: { overdue: number; today: number; upcoming7: number }; upcoming: CrmCalendarEvent[]; today: string };
+export type CrmAuditRow = { id: string; type: string; at: string | null; actor: string; action: string; entity: string; entitySub: string | null; detail: string | null };
+export type CrmAuditList = { data: CrmAuditRow[]; types: string[] };
+
+export type CrmCustomerDetail = {
+  customer: { name: string; phone: string | null; company: string | null };
+  totals: { leads: number; openLeads: number; wonAmount: number; omsSales: number; orderTotal: number; conversations: number };
+  leads: { id: number; leadNo: string; source: string | null; status: string; grade: string | null; owner: string | null; estValue: number | null; wonAmount: number | null; wonAt: string | null; nextFollowupAt: string | null; lastContactAt: string | null; createdAt: string | null }[];
+  conversations: { id: number; status: string; owner: string | null; preview: string | null; lastMessageAt: string | null; unread: number }[];
+  omsJobs: { omsNo: string; sales: number; status: string; orderDate: string | null; paymentStatus: string | null }[];
+  orders: { ref: string; total: number; status: string; omsNo: string | null; createdAt: string | null }[];
+  timeline: { type: string; label: string; at: string | null }[];
+};
+
 export const api = {
   /**
    * Throws ApiError with code PASSWORD_RESET_REQUIRED when the member still has
@@ -396,6 +612,153 @@ export const api = {
     const res = await request<SessionResponse>("/api/v1/auth/dev-login", { method: "POST" });
     setToken(res.token.value);
     return res.user;
+  },
+
+  // ==== CRM lead-capture core: Leads + Inbox wrappers ====
+  adminCrmLeads(params?: { status?: string; owner?: number; number?: number; search?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.owner) qs.set("owner", String(params.owner));
+    if (params?.number) qs.set("number", String(params.number));
+    if (params?.search) qs.set("search", params.search);
+    const s = qs.toString();
+    return request<CrmLeadList>(`/api/v1/admin/crm/leads${s ? `?${s}` : ""}`);
+  },
+  adminCrmLead(id: number) {
+    return request<CrmLeadDetail>(`/api/v1/admin/crm/leads/${id}`);
+  },
+  adminCrmLeadOptions() {
+    return request<CrmLeadOptions>("/api/v1/admin/crm/leads/meta/options");
+  },
+  adminCrmCreateLead(payload: Record<string, unknown>) {
+    return request<{ data: CrmLead }>("/api/v1/admin/crm/leads", { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmUpdateLead(id: number, payload: Record<string, unknown>) {
+    return request<{ data: CrmLead }>(`/api/v1/admin/crm/leads/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+  },
+  adminCrmReassignLead(id: number, payload: Record<string, unknown>) {
+    return request<{ data: CrmLead }>(`/api/v1/admin/crm/leads/${id}/reassign`, { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmConvertToOms(id: number, payload: { omsNo: string; fulfilmentType?: string; salesAmount?: number | null; installAddress?: string | null }) {
+    return request<{ omsNo: string; jobId: number; data: CrmLead }>(`/api/v1/admin/crm/leads/${id}/convert-to-oms`, { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmDuplicates() {
+    return request<CrmDuplicateList>("/api/v1/admin/crm/leads/duplicates");
+  },
+  adminCrmMergeLead(id: number, intoId: number) {
+    return request<{ merged: string; into: string }>(`/api/v1/admin/crm/leads/${id}/merge`, { method: "POST", body: JSON.stringify({ intoId }) });
+  },
+  adminCrmAutoAssign(employees?: string[]) {
+    return request<{ assigned: number; distribution: Record<string, number> }>("/api/v1/admin/crm/leads/auto-assign", { method: "POST", body: JSON.stringify({ employees: employees ?? null }) });
+  },
+  async adminCrmUploadLeadFile(id: number, file: File, kind?: string) {
+    const form = new FormData();
+    form.append("file", file);
+    if (kind) form.append("kind", kind);
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/v1/admin/crm/leads/${id}/files`, { method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: form });
+    const b = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(res.status, b?.message || "Upload failed.", b);
+    return b as { data: CrmLeadFile };
+  },
+  adminCrmDeleteLeadFile(id: number, fileId: number) {
+    return request<{ success: boolean }>(`/api/v1/admin/crm/leads/${id}/files/${fileId}`, { method: "DELETE" });
+  },
+  adminCrmSeedLeads() {
+    return request<{ success: boolean; created: number }>("/api/v1/admin/crm/leads/seed-demo", { method: "POST", body: "{}" });
+  },
+  adminCrmSimulateWhatsapp(payload: { phone: string; name?: string; text?: string }) {
+    return request<{ leadId: number; leadNo: string; conversationId: number; created: boolean }>(
+      "/api/v1/admin/crm/leads/simulate-whatsapp",
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  // ---- CRM Phase 2: Inbox + tasks ----
+  adminCrmConversations(params?: { status?: string; assigned?: number; search?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.assigned) qs.set("assigned", String(params.assigned));
+    if (params?.search) qs.set("search", params.search);
+    const s = qs.toString();
+    return request<CrmInboxList>(`/api/v1/admin/crm/inbox/conversations${s ? `?${s}` : ""}`);
+  },
+  adminCrmThread(id: number) {
+    return request<CrmThread>(`/api/v1/admin/crm/inbox/conversations/${id}`);
+  },
+  adminCrmSendMessage(id: number, body: string, channel?: string) {
+    return request<{ message: CrmChatMessage; conversation: CrmConversationRow }>(`/api/v1/admin/crm/inbox/conversations/${id}/messages`, { method: "POST", body: JSON.stringify({ body, channel }) });
+  },
+  async adminCrmUploadAttachment(id: number, file: File) {
+    const form = new FormData();
+    form.append("file", file);
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/v1/admin/crm/inbox/conversations/${id}/attachments`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    });
+    const b = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(res.status, b?.message || "Upload failed.", b);
+    return b as { message: CrmChatMessage; conversation: CrmConversationRow };
+  },
+  adminCrmSimulateInbound(id: number, body?: string) {
+    return request<{ message: CrmChatMessage; conversation: CrmConversationRow }>(`/api/v1/admin/crm/inbox/conversations/${id}/simulate-inbound`, { method: "POST", body: JSON.stringify({ body }) });
+  },
+  adminCrmMarkRead(id: number) {
+    return request<{ conversation: CrmConversationRow }>(`/api/v1/admin/crm/inbox/conversations/${id}/read`, { method: "PATCH", body: "{}" });
+  },
+  adminCrmUpdateConversation(id: number, payload: Record<string, unknown>) {
+    return request<{ conversation: CrmConversationRow }>(`/api/v1/admin/crm/inbox/conversations/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+  },
+  adminCrmSetConvLeadStatus(id: number, status: string) {
+    return request<{ leadStatus: string }>(`/api/v1/admin/crm/inbox/conversations/${id}/lead-status`, { method: "POST", body: JSON.stringify({ status }) });
+  },
+  adminCrmTasks(params?: { status?: string; assigned?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.assigned) qs.set("assigned", String(params.assigned));
+    const s = qs.toString();
+    return request<CrmTaskList>(`/api/v1/admin/crm/inbox/tasks${s ? `?${s}` : ""}`);
+  },
+  adminCrmCreateTask(payload: Record<string, unknown>) {
+    return request<{ data: CrmTask }>("/api/v1/admin/crm/inbox/tasks", { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmUpdateTask(id: number, payload: Record<string, unknown>) {
+    return request<{ data: CrmTask }>(`/api/v1/admin/crm/inbox/tasks/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+  },
+  adminCrmSeedInbox() {
+    return request<{ success: boolean; created: number }>("/api/v1/admin/crm/inbox/seed-demo", { method: "POST", body: "{}" });
+  },
+  adminCrmNotifications() {
+    return request<CrmNotifications>("/api/v1/admin/crm/inbox/notifications");
+  },
+  async adminCrmExportLeads(params?: { status?: string; owner?: number; search?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.owner) qs.set("owner", String(params.owner));
+    if (params?.search) qs.set("search", params.search);
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/v1/admin/crm/leads/export${qs.toString() ? `?${qs}` : ""}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) throw new ApiError(res.status, "Export failed.");
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `crm-leads-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  async adminCrmImportLeads(file: File) {
+    const form = new FormData();
+    form.append("file", file);
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/v1/admin/crm/leads/import`, { method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: form });
+    const b = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(res.status, b?.message || "Import failed.", b);
+    return b as { success: boolean; created: number; rows: number; errors: string[] };
   },
 
   /** Sends a 6-digit email verification code for registration. */
