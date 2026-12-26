@@ -215,6 +215,15 @@ function Bubble({ m }: { m: CrmChatMessage }) {
             return <video key={i} controls preload="metadata" src={src} className="crm-attach-video" style={{ display: "block", maxWidth: "100%", borderRadius: 8, margin: "3px 0" }} />;
           return <a key={i} href={src} target="_blank" rel="noreferrer" className="crm-attach-doc">📄 {a.name}</a>;
         })}
+        {m.attachments.some((a) => a.type === "audio") && m.transcriptStatus === "done" && m.transcript && (
+          <p style={{ fontSize: 12, fontStyle: "italic", opacity: 0.85, margin: "4px 0 0", whiteSpace: "pre-wrap", lineHeight: 1.4 }}>
+            📝 {m.transcript}
+            <span style={{ opacity: 0.7 }}> · 自动转写 beta{m.transcriptLang ? ` · ${m.transcriptLang}` : ""}</span>
+          </p>
+        )}
+        {m.attachments.some((a) => a.type === "audio") && (m.transcriptStatus === "pending" || m.transcriptStatus === "processing") && (
+          <p style={{ fontSize: 12, fontStyle: "italic", opacity: 0.6, margin: "4px 0 0" }}>📝 转写中… / Transcribing…</p>
+        )}
         {m.body && <p>{m.body}</p>}
         <span className="crm-bubble-time">{timeOf(m.at)}</span>
       </div>

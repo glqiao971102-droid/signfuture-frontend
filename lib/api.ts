@@ -451,6 +451,7 @@ export type CrmChatMessage = {
   id: number; direction: string; body: string | null; attachments: CrmChatAttachment[];
   channel: string; senderType: string; senderEmployeeId: number | null; senderName: string | null;
   senderVerified: boolean; at: string | null;
+  transcript?: string | null; transcriptStatus?: string | null; transcriptLang?: string | null;
 };
 export type CrmTask = {
   id: number; leadId: number | null; conversationId: number | null; title: string;
