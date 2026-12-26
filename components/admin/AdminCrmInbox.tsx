@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, type CrmInboxList, type CrmThread, type CrmChatMessage, type CrmNotifications } from "@/lib/api";
+import { api, ApiError, API_BASE, type CrmInboxList, type CrmThread, type CrmChatMessage, type CrmNotifications } from "@/lib/api";
 
 const LEAD_STATUS = [
   { key: "new", label: "New" }, { key: "contacted", label: "Contacted" }, { key: "quoted", label: "Quoted" },
@@ -194,16 +194,27 @@ function ThreadView({ thread, onBack, onDetails, onRefresh, loadNotif }: { threa
   );
 }
 
+/** WhatsApp media is served by the BE as a relative /api/... path → prefix the API host. */
+function mediaSrc(url: string): string {
+  if (!url) return url;
+  return url.startsWith("http") ? url : `${API_BASE}${url}`;
+}
+
 function Bubble({ m }: { m: CrmChatMessage }) {
   const out = m.direction === "outbound";
   return (
     <div className={`crm-msg ${out ? "out" : "in"}`}>
       <div className="crm-bubble">
-        {m.attachments.map((a, i) => (
-          a.type === "image"
-            ? <a key={i} href={a.url} target="_blank" rel="noreferrer"><img src={a.url} alt={a.name} className="crm-attach-img" /></a>
-            : <a key={i} href={a.url} target="_blank" rel="noreferrer" className="crm-attach-doc">📄 {a.name}</a>
-        ))}
+        {m.attachments.map((a, i) => {
+          const src = mediaSrc(a.url);
+          if (a.type === "image")
+            return <a key={i} href={src} target="_blank" rel="noreferrer"><img src={src} alt={a.name} className="crm-attach-img" /></a>;
+          if (a.type === "audio")
+            return <audio key={i} controls preload="metadata" src={src} className="crm-attach-audio" style={{ display: "block", maxWidth: "100%", margin: "3px 0" }} />;
+          if (a.type === "video")
+            return <video key={i} controls preload="metadata" src={src} className="crm-attach-video" style={{ display: "block", maxWidth: "100%", borderRadius: 8, margin: "3px 0" }} />;
+          return <a key={i} href={src} target="_blank" rel="noreferrer" className="crm-attach-doc">📄 {a.name}</a>;
+        })}
         {m.body && <p>{m.body}</p>}
         <span className="crm-bubble-time">{timeOf(m.at)}</span>
       </div>
