@@ -47,7 +47,6 @@ export default function InboxPanel() {
     }).catch(() => {});
   }, [loadList, loadNotif]);
 
-  const afterSend = (t: CrmThread) => { setThread(t); loadList(); };
   const seed = async () => { setSeeding(true); try { await api.adminCrmSeedInbox(); loadList(); loadNotif(); } catch { /* ignore */ } finally { setSeeding(false); } };
 
   if (err) return <div className="crm-err">{err}</div>;
@@ -99,7 +98,7 @@ export default function InboxPanel() {
           ) : !thread ? (
             <p className="crm-muted" style={{ padding: 16 }}>Loading…</p>
           ) : (
-            <ThreadView thread={thread} onBack={() => { setSelected(null); setThread(null); }} onDetails={() => setMobileCtx(true)} onSent={afterSend} onRefresh={() => openThread(selected)} loadNotif={loadNotif} />
+            <ThreadView thread={thread} onBack={() => { setSelected(null); setThread(null); }} onDetails={() => setMobileCtx(true)} onRefresh={() => openThread(selected)} loadNotif={loadNotif} />
           )}
         </div>
 
@@ -112,33 +111,17 @@ export default function InboxPanel() {
   );
 }
 
-function ThreadView({ thread, onBack, onDetails, onSent, onRefresh, loadNotif }: { thread: CrmThread; onBack: () => void; onDetails: () => void; onSent: (t: CrmThread) => void; onRefresh: () => void; loadNotif: () => void }) {
+function ThreadView({ thread, onBack, onDetails, onRefresh, loadNotif }: { thread: CrmThread; onBack: () => void; onDetails: () => void; onRefresh: () => void; loadNotif: () => void }) {
   const c = thread.data;
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const [isLocal, setIsLocal] = useState(false);
   useEffect(() => { setIsLocal(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname)); }, []);
 
   useEffect(() => { scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight); }, [thread.messages.length]);
 
-  const send = async () => {
-    const t = text.trim();
-    if (!t || sending) return;
-    setSending(true);
-    try {
-      const r = await api.adminCrmSendMessage(c.id, t);
-      setText("");
-      onSent({ ...thread, messages: [...thread.messages, r.message], data: r.conversation });
-    } catch (e) { alert(e instanceof ApiError ? e.message : "Send failed."); } finally { setSending(false); }
-  };
-  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0]; if (!f) return;
-    try { const r = await api.adminCrmUploadAttachment(c.id, f); onSent({ ...thread, messages: [...thread.messages, r.message], data: r.conversation }); }
-    catch (err) { alert(err instanceof ApiError ? err.message : "Upload failed."); }
-    finally { if (fileRef.current) fileRef.current.value = ""; }
-  };
+  // CRM is READ-ONLY: agents reply on the phone's WhatsApp app (free; synced back here
+  // via Meta coexistence echoes). The CRM never sends, so it can never trigger a Meta
+  // charge. "Simulate incoming" is a localhost-only demo helper (records an inbound row).
   const simulate = async () => { try { await api.adminCrmSimulateInbound(c.id); onRefresh(); loadNotif(); } catch { /* ignore */ } };
 
   return (
@@ -158,11 +141,8 @@ function ThreadView({ thread, onBack, onDetails, onSent, onRefresh, loadNotif }:
         {thread.messages.map((m) => <Bubble key={m.id} m={m} />)}
       </div>
 
-      <div className="crm-composer">
-        <input ref={fileRef} type="file" hidden onChange={onFile} accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" />
-        <button type="button" className="crm-btn ghost sm" onClick={() => fileRef.current?.click()} title="Attach image or document">📎</button>
-        <input className="crm-composer-input" placeholder="Type a reply… (sent as you, via CRM)" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
-        <button type="button" className="crm-btn primary sm" onClick={send} disabled={sending || !text.trim()}>{sending ? "…" : "Send"}</button>
+      <div className="crm-composer" style={{ justifyContent: "center" }}>
+        <span className="crm-muted sm" style={{ textAlign: "center", lineHeight: 1.5 }}>🔒 只读模式 · 请用手机 WhatsApp 回复客户,会自动同步到这里(不产生讯息费 / no messaging charge)</span>
       </div>
     </>
   );
