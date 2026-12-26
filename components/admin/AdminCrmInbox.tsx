@@ -9,6 +9,10 @@ const LEAD_STATUS = [
 ];
 const CHANNEL_LABEL: Record<string, string> = { crm_app: "via CRM", whatsapp_app: "via WhatsApp App", linked_device: "via Linked Device", system: "system" };
 const STATUS_DOT: Record<string, string> = { new: "#38bdf8", contacted: "#3b82f6", quoted: "#f59e0b", negotiating: "#a855f7", won: "#22c55e", lost: "#ef4444", on_hold: "#94a3b8" };
+// Live auto-refresh interval (ms): the Inbox re-polls the conversation list, the unread
+// counts, and the open thread on its own so new WhatsApp messages (and phone-app replies
+// synced via Meta echoes) appear without a manual refresh. Paused while the tab is hidden.
+const POLL_MS = 6000;
 
 const rm = (v: number | null | undefined) => (v == null ? "—" : `RM ${(Number(v) || 0).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const initials = (s: string) => (s || "?").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
@@ -47,6 +51,35 @@ export default function InboxPanel() {
     }).catch(() => {});
   }, [loadList, loadNotif]);
 
+  // Quietly refresh the open thread in place (no "Loading…" flash, no scroll jump):
+  // only swap state when a new message actually arrived, and mark-as-read if the
+  // customer messaged while we're looking at it.
+  const selectedRef = useRef<number | null>(null);
+  useEffect(() => { selectedRef.current = selected; }, [selected]);
+  const pollThread = useCallback((id: number) => {
+    api.adminCrmThread(id).then((t) => {
+      setThread((prev) => {
+        if (prev && prev.data.id === t.data.id && prev.messages.length === t.messages.length &&
+            prev.messages[prev.messages.length - 1]?.id === t.messages[t.messages.length - 1]?.id) return prev;
+        return t;
+      });
+      if (t.data.unreadCount > 0) api.adminCrmMarkRead(id).then(() => { loadList(); loadNotif(); }).catch(() => {});
+    }).catch(() => {});
+  }, [loadList, loadNotif]);
+
+  // The live heartbeat: every POLL_MS, refresh the list + unread counts + the open
+  // thread, unless the browser tab is hidden (don't poll a backgrounded tab).
+  useEffect(() => {
+    const tick = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      loadList(); loadNotif();
+      const id = selectedRef.current;
+      if (id != null) pollThread(id);
+    };
+    const h = setInterval(tick, POLL_MS);
+    return () => clearInterval(h);
+  }, [loadList, loadNotif, pollThread]);
+
   const seed = async () => { setSeeding(true); try { await api.adminCrmSeedInbox(); loadList(); loadNotif(); } catch { /* ignore */ } finally { setSeeding(false); } };
 
   if (err) return <div className="crm-err">{err}</div>;
@@ -73,6 +106,10 @@ export default function InboxPanel() {
               {["", "open", "pending", "closed"].map((st) => (
                 <button key={st || "all"} type="button" className={`crm-chip${status === st ? " is-active" : ""}`} onClick={() => setStatus(st)}>{st ? titleCase(st) : `All ${s.total}`}</button>
               ))}
+            </div>
+            <div className="crm-muted sm" style={{ marginTop: 6, fontSize: 11, display: "flex", alignItems: "center", gap: 5 }}>
+              <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#22c55e", display: "inline-block", boxShadow: "0 0 6px rgba(34,197,94,.9)" }} />
+              实时更新中 · 新消息会自动出现,不用刷新
             </div>
           </div>
           <div className="crm-inbox-convos">
@@ -117,7 +154,16 @@ function ThreadView({ thread, onBack, onDetails, onRefresh, loadNotif }: { threa
   const [isLocal, setIsLocal] = useState(false);
   useEffect(() => { setIsLocal(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname)); }, []);
 
-  useEffect(() => { scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight); }, [thread.messages.length]);
+  // Track whether the user is parked at the bottom. New live messages scroll into view
+  // only when they already were — if they scrolled up to read history, don't yank them.
+  const atBottomRef = useRef(true);
+  const onScroll = () => {
+    const el = scrollRef.current; if (!el) return;
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+  // Switching to a different conversation always lands at the newest message.
+  useEffect(() => { atBottomRef.current = true; const el = scrollRef.current; if (el) el.scrollTo(0, el.scrollHeight); }, [thread.data.id]);
+  useEffect(() => { if (atBottomRef.current) scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight); }, [thread.messages.length]);
 
   // CRM is READ-ONLY: agents reply on the phone's WhatsApp app (free; synced back here
   // via Meta coexistence echoes). The CRM never sends, so it can never trigger a Meta
@@ -137,7 +183,7 @@ function ThreadView({ thread, onBack, onDetails, onRefresh, loadNotif }: { threa
         <button type="button" className="crm-inbox-detailsbtn crm-btn ghost sm" onClick={onDetails} title="Customer details">ⓘ</button>
       </div>
 
-      <div className="crm-thread-msgs" ref={scrollRef}>
+      <div className="crm-thread-msgs" ref={scrollRef} onScroll={onScroll}>
         {thread.messages.map((m) => <Bubble key={m.id} m={m} />)}
       </div>
 
