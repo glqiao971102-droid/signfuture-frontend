@@ -25,6 +25,7 @@ export default function InboxPanel() {
   const [list, setList] = useState<CrmInboxList | null>(null);
   const [notif, setNotif] = useState<CrmNotifications | null>(null);
   const [status, setStatus] = useState("");
+  const [owner, setOwner] = useState(""); // "" = All salespeople, "unassigned", or an employee id
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
   const [thread, setThread] = useState<CrmThread | null>(null);
@@ -36,9 +37,9 @@ export default function InboxPanel() {
   useEffect(() => { setIsLocal(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname)); }, []);
 
   const loadList = useCallback(() => {
-    api.adminCrmConversations({ status: status || undefined, search: search || undefined })
+    api.adminCrmConversations({ status: status || undefined, search: search || undefined, owner: owner || undefined })
       .then(setList).catch((e) => setErr(e instanceof ApiError ? e.message : "Could not load."));
-  }, [status, search]);
+  }, [status, owner, search]);
   const loadNotif = useCallback(() => { api.adminCrmNotifications().then(setNotif).catch(() => {}); }, []);
   useEffect(() => { const t = setTimeout(loadList, 150); return () => clearTimeout(t); }, [loadList]);
   useEffect(() => loadNotif(), [loadNotif]);
@@ -107,6 +108,19 @@ export default function InboxPanel() {
                 <button key={st || "all"} type="button" className={`crm-chip${status === st ? " is-active" : ""}`} onClick={() => setStatus(st)}>{st ? titleCase(st) : `All ${s.total}`}</button>
               ))}
             </div>
+            <select
+              className="crm-select"
+              style={{ width: "100%", marginTop: 6 }}
+              value={owner}
+              onChange={(e) => setOwner(e.target.value)}
+              title="按业务员筛选 · Filter by salesperson"
+            >
+              <option value="">👥 All Salespeople · 全部业务员</option>
+              {list.employees.filter((e) => e.id != null).map((e) => (
+                <option key={e.id} value={String(e.id)}>{e.name}</option>
+              ))}
+              <option value="unassigned">— Unassigned · 未分配 —</option>
+            </select>
             <div className="crm-muted sm" style={{ marginTop: 6, fontSize: 11, display: "flex", alignItems: "center", gap: 5 }}>
               <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#22c55e", display: "inline-block", boxShadow: "0 0 6px rgba(34,197,94,.9)" }} />
               实时更新中 · 新消息会自动出现,不用刷新
@@ -121,6 +135,7 @@ export default function InboxPanel() {
                 <span className="crm-convo-main">
                   <span className="crm-convo-top"><b>{c.customerName}</b><span className="crm-convo-time">{c.lastMessageAt ? dayOf(c.lastMessageAt) : ""}</span></span>
                   <span className="crm-convo-prev">{c.lastMessageDirection === "outbound" ? "↩ " : ""}{c.lastMessagePreview || "No messages"}</span>
+                  <span style={{ fontSize: 10, color: c.ownerName ? "#60a5fa" : "#64748b", marginTop: 2 }}>👤 {c.ownerName || "未分配 Unassigned"}</span>
                 </span>
                 {c.unreadCount > 0 && <span className="crm-unread">{c.unreadCount}</span>}
               </button>

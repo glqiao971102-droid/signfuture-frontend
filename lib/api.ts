@@ -444,6 +444,7 @@ export type CrmConversationRow = {
   assignedEmployeeId: number | null; assignedEmployeeName: string | null;
   status: string; lastMessageAt: string | null; lastMessagePreview: string | null;
   lastMessageDirection: string | null; unreadCount: number; leadStatus: string | null;
+  ownerId: number | null; ownerName: string | null;
 };
 export type CrmInboxList = { data: CrmConversationRow[]; summary: { total: number; open: number; unread: number }; employees: CrmEmployee[] };
 export type CrmChatAttachment = { name: string; url: string; type: string };
@@ -676,11 +677,12 @@ export const api = {
   },
 
   // ---- CRM Phase 2: Inbox + tasks ----
-  adminCrmConversations(params?: { status?: string; assigned?: number; search?: string }) {
+  adminCrmConversations(params?: { status?: string; assigned?: number; search?: string; owner?: number | string }) {
     const qs = new URLSearchParams();
     if (params?.status) qs.set("status", params.status);
     if (params?.assigned) qs.set("assigned", String(params.assigned));
     if (params?.search) qs.set("search", params.search);
+    if (params?.owner) qs.set("owner", String(params.owner));
     const s = qs.toString();
     return request<CrmInboxList>(`/api/v1/admin/crm/inbox/conversations${s ? `?${s}` : ""}`);
   },
