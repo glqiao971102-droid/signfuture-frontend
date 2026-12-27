@@ -413,12 +413,27 @@ export type CrmLead = {
   estValue: number | null; linkedOmsNo: string | null; notes: string | null;
   grade?: string | null; campaignId?: number | null; wonAt?: string | null; wonAmount?: number | null;
   marketingConsent?: string; consentAt?: string | null; consentSource?: string | null;
+  /** #6 — when / why the deal was lost (reason = a CrmLostReason key; null = unspecified). */
+  lostAt?: string | null; lostReason?: string | null; lostNote?: string | null;
+  /** #6 — furthest pipeline stage ever reached (new | contacted | quoted | negotiating | won). */
+  furthestStatus?: string | null;
+  createdAt?: string | null;
+  /** How the source was detected ("Facebook ad · <headline>", "Google · pre-filled message"); null = set by a person / unknown. */
+  sourceDetail?: string | null;
+  /** The Facebook / Instagram ad or post the customer clicked from (http/https only). */
+  sourceUrl?: string | null;
 };
+export type CrmLostReason = { key: string; label: string };
 export type CrmLeadOptions = {
   statuses: { key: string; label: string }[]; sources: string[];
   numbers: { id: number; phoneNumber: string; owner: string | null }[]; employees: CrmEmployee[];
+  lostReasons?: CrmLostReason[];
 };
-export type CrmLeadList = { data: CrmLead[]; summary: { total: number; byStatus: Record<string, number> }; options: CrmLeadOptions };
+export type CrmLeadList = {
+  data: CrmLead[]; summary: { total: number; byStatus: Record<string, number> }; options: CrmLeadOptions;
+  /** ACTIVE leads in this view (same status / owner / number / search filters) whose source is still Unknown — the salesperson confirms it with the customer. */
+  unknownSourceCount?: number;
+};
 export type CrmDuplicateCluster = { key: string; by: string; value: string | null; leads: { id: number; leadNo: string; customer: string; phone: string | null; owner: string | null; status: string; source: string | null; linkedOmsNo: string | null; createdAt: string | null }[] };
 export type CrmDuplicateList = { data: CrmDuplicateCluster[]; count: number };
 export type CrmLeadEvent = {
@@ -430,9 +445,11 @@ export type CrmLeadFile = { id: number; kind: string; name: string | null; url: 
 export type CrmLeadDetail = {
   data: CrmLead;
   number: { id: number; phoneNumber: string; owner: string | null } | null;
+  conversationId?: number | null;
   jobs: { omsNo: string; customerName: string; sales: number; status: string; orderDate: string | null }[];
   files?: CrmLeadFile[];
   events: CrmLeadEvent[];
+  tasks?: CrmTask[];
 };
 export type CrmSearchGroup = { type: string; label: string; view: string; items: { id: number | string; title: string; sub: string }[] };
 export type CrmSearchResult = { groups: CrmSearchGroup[] };
@@ -453,15 +470,34 @@ export type CrmChatMessage = {
   channel: string; senderType: string; senderEmployeeId: number | null; senderName: string | null;
   senderVerified: boolean; at: string | null;
   transcript?: string | null; transcriptStatus?: string | null; transcriptLang?: string | null;
+  // ③ Deleted on WhatsApp — the text is retained, just tagged.
+  isDeleted?: boolean; deletedAt?: string | null; deletedSource?: string | null;
+  // Management Risk Monitor flags matched on this message (diversion, phone-excuse, off-system, …).
+  riskFlags?: { category: string; label: string; severity: string }[];
+  /** The Click-to-WhatsApp Facebook / Instagram ad or post this inbound message came from. */
+  referral?: CrmWaReferral | null;
+};
+/** Meta Click-to-WhatsApp referral (server-sanitised: sourceUrl http/https; image / video / thumbnail URLs https on a Meta CDN only). */
+export type CrmWaReferral = {
+  sourceType: string | null; sourceId: string | null; sourceUrl: string | null;
+  headline: string | null; body: string | null;
+  mediaType: string | null; imageUrl: string | null; videoUrl: string | null; thumbnailUrl: string | null;
+  ctwaClid: string | null;
 };
 export type CrmTask = {
   id: number; leadId: number | null; conversationId: number | null; title: string;
   dueDate: string | null; status: string; assignedEmployeeId: number | null;
   assignedEmployeeName: string | null; notes: string | null; completedAt: string | null;
+  // ④ The lead/customer this task belongs to (resolved server-side).
+  leadNo?: string | null; customerName?: string | null;
 };
 export type CrmThread = {
   data: CrmConversationRow;
-  lead: { id: number; leadNo: string; status: string; source: string | null; currentOwnerName: string | null; estValue: number | null; nextFollowupAt: string | null } | null;
+  lead: {
+    id: number; leadNo: string; status: string; source: string | null;
+    sourceDetail?: string | null; sourceUrl?: string | null;
+    currentOwnerName: string | null; estValue: number | null; nextFollowupAt: string | null;
+  } | null;
   number: { id: number; phoneNumber: string } | null;
   messages: CrmChatMessage[];
   jobs: { omsNo: string; sales: number; status: string; orderDate: string | null }[];
@@ -469,9 +505,46 @@ export type CrmThread = {
   tasks: CrmTask[];
 };
 export type CrmTaskList = { data: CrmTask[]; employees: CrmEmployee[] };
+/** Gupshup prepaid wallet (CRM Inbox header). configured=false → creds not in BE .env yet. */
+export type CrmGupshupBalance = {
+  configured: boolean;
+  ok: boolean;
+  balance: number | null;
+  currency: string | null;
+  overDraftLimit: number | null;
+  fetchedAt: string | null;
+  error: string | null;
+};
+
 export type CrmNotifications = {
   summary: { unreadConversations: number; openTasks: number; overdueTasks: number; dueToday: number };
   items: { kind: string; severity: string; title: string; detail: string | null; at: string | null; conversationId?: number; taskId?: number }[];
+};
+
+// ---- CRM Sales Audit (read-only analytics over stored chat history) ----
+export type CrmSalesAuditAgent = {
+  id: number | null; name: string;
+  conversations: number; inbound: number; replies: number; waiting: number;
+  avgFirstResponseMin: number | null; responseRatePct: number | null;
+  leadsOwned: number; leadsWon: number;
+};
+export type CrmSalesAuditWaiting = {
+  conversationId: number; customerName: string; salesperson: string;
+  lastMessageAt: string | null; waitingHours: number | null; preview: string;
+};
+export type CrmSalesAudit = {
+  period: { from: string | null; to: string | null; days: number; label: string };
+  kpis: {
+    conversations: number; waiting: number; inbound: number; outbound: number;
+    avgFirstResponseMin: number | null; responseRatePct: number | null;
+    newLeads: number; wonLeads: number; activeLeads: number;
+  };
+  salespeople: CrmSalesAuditAgent[];
+  waitingList: CrmSalesAuditWaiting[];
+  bySource: { source: string; count: number }[];
+  byStatus: { status: string; count: number }[];
+  generatedAt: string | null;
+  note: string;
 };
 
 // ---- CRM Phase 3: AI Conversation Risk Monitoring ----
@@ -482,14 +555,21 @@ export type CrmRiskAlert = {
   actualSenderName: string | null; actualSenderVerified: boolean; evidence: string | null; explanation: string | null;
   matchedTerms: string[]; conversationId: number | null; leadId: number | null; messageId: number | null;
   reviewedByName: string | null; reviewedAt: string | null; reviewNotes: string | null; at: string | null;
+  /** #5 — what raised it: rule (keyword engine) | ai (Claude reviewer) | aggregate (pattern). */
+  source?: "rule" | "ai" | "aggregate";
+  /** #5 — AI second opinion: likely_real | uncertain | likely_false_positive (null = not AI-reviewed). */
+  aiVerdict?: string | null; aiConfidence?: number | null; aiReason?: string | null;
+  aiReviewedAt?: string | null; aiModel?: string | null;
 };
 export type CrmRiskList = {
   data: CrmRiskAlert[];
-  summary: { total: number; pending: number; byCategory: Record<string, number>; bySeverity: Record<string, number>; byStatus: Record<string, number> };
+  summary: { total: number; pending: number; byCategory: Record<string, number>; bySeverity: Record<string, number>; byStatus: Record<string, number>; bySource?: Record<string, number> };
   categories: { key: string; label: string; severity: string; desc: string }[];
   severities: string[];
   statuses: { key: string; label: string }[];
   disclaimer: string;
+  /** #5 — whether the AI reviewer is switched on and has an API key. */
+  ai?: { enabled: boolean; configured: boolean };
 };
 export type CrmRiskDetail = {
   data: CrmRiskAlert;
@@ -538,12 +618,146 @@ export type CrmOffboardingDetail = {
 // ---- CRM Phase 5: Overview (ERP integration dashboard) ----
 export type CrmOverview = {
   sections: { leads: boolean; inbox: boolean; numbers: boolean; risk: boolean; devices: boolean };
-  pipeline?: { byStatus: Record<string, { count: number; value: number }>; totalLeads: number; totalValue: number; wonValue: number; openValue: number };
+  pipeline?: { byStatus: Record<string, { count: number; value: number }>; totalLeads: number; totalValue: number; wonValue: number; openValue: number; openLeads?: number };
   inbox?: { conversations: number; open: number; unread: number; openTasks: number; overdueTasks: number; dueToday: number };
   numbers?: { total: number; connected: number; unanswered: number };
   risk?: { total: number; pending: number; bySeverity: Record<string, number>; recent: { id: number; alertNo: string; category: string; severity: string; customerName: string | null; employee: string | null; reviewStatus: string }[] };
   devices?: { total: number; inUse: number; revoked: number; offboardingsInProgress: number };
   integration?: { linkedOmsJobs: number; linkedRevenue: number; monthRevenue: number };
+  /** #4 — actual (order / OMS) revenue this Malaysia month + real conversion. */
+  deals?: CrmOverviewDeals;
+};
+export type CrmOverviewDeals = {
+  month: string; // 'YYYY-MM'
+  revenue: number; // confirmed order + OMS revenue dated this month (declared won amounts excluded)
+  declared: number; // won-amount fallback for won leads with no order / OMS evidence, this month
+  pending: number; // orders awaiting sales confirmation, this month
+  orders: number; // linked storefront orders this month (non-void)
+  newLeads: number; // leads created this month
+  convertedLeads: number; // of those, now won OR with a confirmed linked order
+  conversionPct: number | null;
+  byOwner: { ownerName: string; revenue: number; orders: number }[];
+};
+
+// ---- CRM #3: Owner instant alerts (settings are super-admin only) ----
+export type CrmNotifySettings = {
+  enabled: boolean; enabledAt: string | null;
+  emailEnabled: boolean; emailRecipients: string[];
+  telegramEnabled: boolean; telegramChatIds: string[];
+  riskEnabled: boolean; riskMinSeverity: "low" | "medium" | "high" | "critical";
+  waitForAi: boolean; skipAiFalsePositive: boolean;
+  bigLeadEnabled: boolean; bigLeadMin: number;
+  bigWinEnabled: boolean; bigWinMin: number;
+  bigOrderEnabled: boolean; bigOrderMin: number;
+  hourlyCap: number;
+};
+/** Which server-side secrets are configured (booleans only — never the values). */
+export type CrmIntegrationEnv = { anthropicKey: boolean; anthropicBaseUrl: boolean; telegramToken: boolean; resendKey: boolean; mailFrom: string | null; superAdmins: string[] };
+export type CrmNotifyChannelResult = { ok: boolean; error?: string; to?: string[]; chats?: string[] };
+export type CrmNotifyLogRow = {
+  id: number; kind: string; refId: number | null; title: string;
+  status: "pending" | "sending" | "sent" | "failed" | "skipped" | "capped" | string;
+  attempts: number; lastError: string | null; notBefore: string | null; nextRetryAt?: string | null;
+  channels: { email?: CrmNotifyChannelResult; telegram?: CrmNotifyChannelResult } | null;
+  url: string | null; createdAt: string | null; sentAt: string | null;
+};
+export type CrmNotifySettingsResponse = {
+  data: CrmNotifySettings; env: CrmIntegrationEnv; recent: CrmNotifyLogRow[];
+  stats: { pending: number; last24h: Record<string, number> };
+};
+export type CrmNotifyTestResult = { email?: CrmNotifyChannelResult; telegram?: CrmNotifyChannelResult };
+export type CrmTelegramChat = { id: string; title: string; type: string };
+
+// ---- CRM #5: Claude AI (settings are super-admin only) ----
+export type CrmAiModel = { id: string; label: string; inputPerM: number; outputPerM: number };
+export type CrmAiSettings = {
+  enabled: boolean; model: string; monthlyBudgetUsd: number; autoScan: boolean;
+  scope: "all" | "flagged_only"; minConfidence: number; quietMinutes: number; maxWaitMinutes: number;
+  outputLanguage: "zh" | "en";
+};
+export type CrmAiUsage = {
+  month: string; spentUsd: number; budgetUsd: number; calls: number;
+  byFeature: Record<string, { calls: number; usd: number }>;
+  byModel: Record<string, { calls: number; usd: number }>;
+  /** by = who made the call (admin name); null = the background reviewer. */
+  recent: { id: number; feature: string; model: string | null; status: string; costUsd: number; error: string | null; conversationId: number | null; by?: string | null; at: string | null }[];
+};
+export type CrmAiSettingsResponse = {
+  data: CrmAiSettings; env: CrmIntegrationEnv; models: CrmAiModel[]; usage: CrmAiUsage;
+  status: { pendingConversations: number; lastScanAt: string | null };
+};
+export type CrmAiTestResult = { ok: boolean; model: string | null; latencyMs: number | null; costUsd: number | null; error?: string };
+export type CrmAiSummary = {
+  headline: string; customer: string; needs: string[]; quotesAndPrices: string[]; status: string;
+  objections: string[]; nextSteps: string[]; riskNotes: string[];
+};
+export type CrmAiSummaryResponse = {
+  data: CrmAiSummary | null; generatedAt: string | null; model: string | null;
+  coversMessageId: number | null; newMessages: number; stale: boolean;
+  enabled: boolean; configured: boolean;
+  /** Why no summary could be produced (budget reached, AI off, no key, empty thread…). */
+  reason?: string | null;
+};
+export type CrmAiScanResult = {
+  scanned: number; created: number; annotated: number; skipped: number; costUsd?: number;
+  /** Conversations marked for the background reviewer to finish (scan-now only processes a couple inline). */
+  queued?: number; message?: string;
+};
+
+// ---- CRM #4: Deal-closure loop (lead ↔ storefront orders) ----
+export type CrmLeadOrder = {
+  id: number; orderId: number; orderRef: string; orderCreatedAt: string | null; orderDate: string | null;
+  value: number; state: "confirmed" | "pending" | "void"; omsNo: string | null;
+  matchSource: "auto" | "manual"; status: "linked" | "rejected"; matchPhone: string | null;
+  ownerName: string | null; linkedByName: string | null; customerName: string | null; itemCount: number;
+};
+export type CrmLeadOrdersResponse = {
+  data: CrmLeadOrder[];
+  totals: { revenue: number; pending: number; orders: number; byKind: { order: number; oms: number; declared: number } };
+};
+export type CrmOrderCandidate = {
+  orderId: number; orderRef: string; orderDate: string | null; value: number; state: string;
+  customerName: string | null; phone: string | null; reason: string; linkedLeadNo: string | null;
+};
+export type CrmDealSettings = { autoMatch: boolean; windowDays: number; graceDaysBefore: number };
+export type CrmDealSettingsResponse = {
+  data: CrmDealSettings;
+  stats: { linked: number; auto: number; manual: number; rejected: number; ordersTotal: number; ordersLinked: number; lastRunAt: string | null };
+};
+export type CrmRematchResult = { scanned: number; linked: number; skipped: number };
+
+// ---- CRM: lead source detection (WhatsApp → Facebook / Google / Unknown) ----
+export type CrmSourceRules = { googlePhrases: string[]; facebookPhrases: string[] };
+export type CrmSourceRulesResponse = {
+  data: CrmSourceRules;
+  defaults: CrmSourceRules;
+  limits: { maxPhrases: number; maxChars: number; minChars: number };
+  /** Active leads by bucket (unknown = not yet confirmed). */
+  counts: { unknown: number; facebook: number; google: number; total: number };
+};
+
+// ---- CRM #6: Pipeline & forecast ----
+export type CrmPipelineReport = {
+  range: { months: number; from: string; to: string };
+  owners: { id: number | null; name: string }[];
+  funnel: { stage: string; label: string; reached: number; pctOfTotal: number; convFromPrev: number | null }[];
+  totals: { leads: number; open: number; won: number; lost: number; onHold: number; winRate: number | null };
+  cycle: { avgDays: number | null; medianDays: number | null; samples: number };
+  lostReasons: { reason: string; label: string; count: number; pct: number }[];
+  forecast: {
+    month: string; expected: number; low: number; high: number;
+    fromPipeline: number; fromNewLeads: number; runRate: number;
+    byStage: { stage: string; label: string; open: number; value: number; probability: number; expected: number }[];
+    method: string[]; usedDefaults: boolean;
+    /** Open leads left out of the pipeline because an order / OMS job is already linked. */
+    alreadyOrdered?: number;
+  };
+  trend: { month: string; label: string; newLeads: number; won: number; lost: number; revenue: number; pendingRevenue: number; declaredRevenue: number }[];
+  bySalesperson: {
+    ownerId: number | null; ownerName: string; leads: number; open: number; won: number; lost: number;
+    winRate: number | null; revenue: number; pipelineValue: number; avgDaysToClose: number | null;
+  }[];
+  notes: string[];
 };
 
 // ---- CRM Phase 6: Lead Source Attribution & Marketing ROI ----
@@ -614,154 +828,6 @@ export const api = {
     const res = await request<SessionResponse>("/api/v1/auth/dev-login", { method: "POST" });
     setToken(res.token.value);
     return res.user;
-  },
-
-  // ==== CRM lead-capture core: Leads + Inbox wrappers ====
-  adminCrmLeads(params?: { status?: string; owner?: number; number?: number; search?: string }) {
-    const qs = new URLSearchParams();
-    if (params?.status) qs.set("status", params.status);
-    if (params?.owner) qs.set("owner", String(params.owner));
-    if (params?.number) qs.set("number", String(params.number));
-    if (params?.search) qs.set("search", params.search);
-    const s = qs.toString();
-    return request<CrmLeadList>(`/api/v1/admin/crm/leads${s ? `?${s}` : ""}`);
-  },
-  adminCrmLead(id: number) {
-    return request<CrmLeadDetail>(`/api/v1/admin/crm/leads/${id}`);
-  },
-  adminCrmLeadOptions() {
-    return request<CrmLeadOptions>("/api/v1/admin/crm/leads/meta/options");
-  },
-  adminCrmCreateLead(payload: Record<string, unknown>) {
-    return request<{ data: CrmLead }>("/api/v1/admin/crm/leads", { method: "POST", body: JSON.stringify(payload) });
-  },
-  adminCrmUpdateLead(id: number, payload: Record<string, unknown>) {
-    return request<{ data: CrmLead }>(`/api/v1/admin/crm/leads/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
-  },
-  adminCrmReassignLead(id: number, payload: Record<string, unknown>) {
-    return request<{ data: CrmLead }>(`/api/v1/admin/crm/leads/${id}/reassign`, { method: "POST", body: JSON.stringify(payload) });
-  },
-  adminCrmConvertToOms(id: number, payload: { omsNo: string; fulfilmentType?: string; salesAmount?: number | null; installAddress?: string | null }) {
-    return request<{ omsNo: string; jobId: number; data: CrmLead }>(`/api/v1/admin/crm/leads/${id}/convert-to-oms`, { method: "POST", body: JSON.stringify(payload) });
-  },
-  adminCrmDuplicates() {
-    return request<CrmDuplicateList>("/api/v1/admin/crm/leads/duplicates");
-  },
-  adminCrmMergeLead(id: number, intoId: number) {
-    return request<{ merged: string; into: string }>(`/api/v1/admin/crm/leads/${id}/merge`, { method: "POST", body: JSON.stringify({ intoId }) });
-  },
-  adminCrmAutoAssign(employees?: string[]) {
-    return request<{ assigned: number; distribution: Record<string, number> }>("/api/v1/admin/crm/leads/auto-assign", { method: "POST", body: JSON.stringify({ employees: employees ?? null }) });
-  },
-  async adminCrmUploadLeadFile(id: number, file: File, kind?: string) {
-    const form = new FormData();
-    form.append("file", file);
-    if (kind) form.append("kind", kind);
-    const token = getToken();
-    const res = await fetch(`${API_BASE}/api/v1/admin/crm/leads/${id}/files`, { method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: form });
-    const b = await res.json().catch(() => null);
-    if (!res.ok) throw new ApiError(res.status, b?.message || "Upload failed.", b);
-    return b as { data: CrmLeadFile };
-  },
-  adminCrmDeleteLeadFile(id: number, fileId: number) {
-    return request<{ success: boolean }>(`/api/v1/admin/crm/leads/${id}/files/${fileId}`, { method: "DELETE" });
-  },
-  adminCrmSeedLeads() {
-    return request<{ success: boolean; created: number }>("/api/v1/admin/crm/leads/seed-demo", { method: "POST", body: "{}" });
-  },
-  adminCrmSimulateWhatsapp(payload: { phone: string; name?: string; text?: string }) {
-    return request<{ leadId: number; leadNo: string; conversationId: number; created: boolean }>(
-      "/api/v1/admin/crm/leads/simulate-whatsapp",
-      { method: "POST", body: JSON.stringify(payload) }
-    );
-  },
-
-  // ---- CRM Phase 2: Inbox + tasks ----
-  adminCrmConversations(params?: { status?: string; assigned?: number; search?: string; owner?: number | string }) {
-    const qs = new URLSearchParams();
-    if (params?.status) qs.set("status", params.status);
-    if (params?.assigned) qs.set("assigned", String(params.assigned));
-    if (params?.search) qs.set("search", params.search);
-    if (params?.owner) qs.set("owner", String(params.owner));
-    const s = qs.toString();
-    return request<CrmInboxList>(`/api/v1/admin/crm/inbox/conversations${s ? `?${s}` : ""}`);
-  },
-  adminCrmThread(id: number) {
-    return request<CrmThread>(`/api/v1/admin/crm/inbox/conversations/${id}`);
-  },
-  adminCrmSendMessage(id: number, body: string, channel?: string) {
-    return request<{ message: CrmChatMessage; conversation: CrmConversationRow }>(`/api/v1/admin/crm/inbox/conversations/${id}/messages`, { method: "POST", body: JSON.stringify({ body, channel }) });
-  },
-  async adminCrmUploadAttachment(id: number, file: File) {
-    const form = new FormData();
-    form.append("file", file);
-    const token = getToken();
-    const res = await fetch(`${API_BASE}/api/v1/admin/crm/inbox/conversations/${id}/attachments`, {
-      method: "POST",
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: form,
-    });
-    const b = await res.json().catch(() => null);
-    if (!res.ok) throw new ApiError(res.status, b?.message || "Upload failed.", b);
-    return b as { message: CrmChatMessage; conversation: CrmConversationRow };
-  },
-  adminCrmSimulateInbound(id: number, body?: string) {
-    return request<{ message: CrmChatMessage; conversation: CrmConversationRow }>(`/api/v1/admin/crm/inbox/conversations/${id}/simulate-inbound`, { method: "POST", body: JSON.stringify({ body }) });
-  },
-  adminCrmMarkRead(id: number) {
-    return request<{ conversation: CrmConversationRow }>(`/api/v1/admin/crm/inbox/conversations/${id}/read`, { method: "PATCH", body: "{}" });
-  },
-  adminCrmUpdateConversation(id: number, payload: Record<string, unknown>) {
-    return request<{ conversation: CrmConversationRow }>(`/api/v1/admin/crm/inbox/conversations/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
-  },
-  adminCrmSetConvLeadStatus(id: number, status: string) {
-    return request<{ leadStatus: string }>(`/api/v1/admin/crm/inbox/conversations/${id}/lead-status`, { method: "POST", body: JSON.stringify({ status }) });
-  },
-  adminCrmTasks(params?: { status?: string; assigned?: number }) {
-    const qs = new URLSearchParams();
-    if (params?.status) qs.set("status", params.status);
-    if (params?.assigned) qs.set("assigned", String(params.assigned));
-    const s = qs.toString();
-    return request<CrmTaskList>(`/api/v1/admin/crm/inbox/tasks${s ? `?${s}` : ""}`);
-  },
-  adminCrmCreateTask(payload: Record<string, unknown>) {
-    return request<{ data: CrmTask }>("/api/v1/admin/crm/inbox/tasks", { method: "POST", body: JSON.stringify(payload) });
-  },
-  adminCrmUpdateTask(id: number, payload: Record<string, unknown>) {
-    return request<{ data: CrmTask }>(`/api/v1/admin/crm/inbox/tasks/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
-  },
-  adminCrmSeedInbox() {
-    return request<{ success: boolean; created: number }>("/api/v1/admin/crm/inbox/seed-demo", { method: "POST", body: "{}" });
-  },
-  adminCrmNotifications() {
-    return request<CrmNotifications>("/api/v1/admin/crm/inbox/notifications");
-  },
-  async adminCrmExportLeads(params?: { status?: string; owner?: number; search?: string }) {
-    const qs = new URLSearchParams();
-    if (params?.status) qs.set("status", params.status);
-    if (params?.owner) qs.set("owner", String(params.owner));
-    if (params?.search) qs.set("search", params.search);
-    const token = getToken();
-    const res = await fetch(`${API_BASE}/api/v1/admin/crm/leads/export${qs.toString() ? `?${qs}` : ""}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-    if (!res.ok) throw new ApiError(res.status, "Export failed.");
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `crm-leads-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  },
-  async adminCrmImportLeads(file: File) {
-    const form = new FormData();
-    form.append("file", file);
-    const token = getToken();
-    const res = await fetch(`${API_BASE}/api/v1/admin/crm/leads/import`, { method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: form });
-    const b = await res.json().catch(() => null);
-    if (!res.ok) throw new ApiError(res.status, b?.message || "Import failed.", b);
-    return b as { success: boolean; created: number; rows: number; errors: string[] };
   },
 
   /** Sends a 6-digit email verification code for registration. */
@@ -1987,6 +2053,421 @@ export const api = {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  },
+
+  // ---- CRM Phase 1 ----
+  adminCrmNumbers() {
+    return request<CrmNumberList>("/api/v1/admin/crm/numbers");
+  },
+  adminCrmNumber(id: number) {
+    return request<CrmNumberDetail>(`/api/v1/admin/crm/numbers/${id}`);
+  },
+  adminCrmCreateNumber(payload: Record<string, unknown>) {
+    return request<{ data: CrmNumber }>("/api/v1/admin/crm/numbers", { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmUpdateNumber(id: number, payload: Record<string, unknown>) {
+    return request<{ data: CrmNumber }>(`/api/v1/admin/crm/numbers/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+  },
+  adminCrmAssignNumber(id: number, payload: Record<string, unknown>) {
+    return request<{ data: CrmNumber }>(`/api/v1/admin/crm/numbers/${id}/assign`, { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmEmployees() {
+    return request<{ data: CrmEmployee[] }>("/api/v1/admin/crm/numbers/meta/employees");
+  },
+  adminCrmLeads(params?: { status?: string; owner?: number; number?: number; search?: string; source?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.owner) qs.set("owner", String(params.owner));
+    if (params?.number) qs.set("number", String(params.number));
+    if (params?.search) qs.set("search", params.search);
+    if (params?.source) qs.set("source", params.source);
+    const s = qs.toString();
+    return request<CrmLeadList>(`/api/v1/admin/crm/leads${s ? `?${s}` : ""}`);
+  },
+  adminCrmLead(id: number) {
+    return request<CrmLeadDetail>(`/api/v1/admin/crm/leads/${id}`);
+  },
+  adminCrmLeadOptions() {
+    return request<CrmLeadOptions>("/api/v1/admin/crm/leads/meta/options");
+  },
+  adminCrmCreateLead(payload: Record<string, unknown>) {
+    return request<{ data: CrmLead }>("/api/v1/admin/crm/leads", { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmUpdateLead(id: number, payload: Record<string, unknown>) {
+    return request<{ data: CrmLead }>(`/api/v1/admin/crm/leads/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+  },
+  adminCrmReassignLead(id: number, payload: Record<string, unknown>) {
+    return request<{ data: CrmLead }>(`/api/v1/admin/crm/leads/${id}/reassign`, { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmConvertToOms(id: number, payload: { omsNo: string; fulfilmentType?: string; salesAmount?: number | null; installAddress?: string | null }) {
+    return request<{ omsNo: string; jobId: number; data: CrmLead }>(`/api/v1/admin/crm/leads/${id}/convert-to-oms`, { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmDuplicates() {
+    return request<CrmDuplicateList>("/api/v1/admin/crm/leads/duplicates");
+  },
+  adminCrmMergeLead(id: number, intoId: number) {
+    return request<{ merged: string; into: string }>(`/api/v1/admin/crm/leads/${id}/merge`, { method: "POST", body: JSON.stringify({ intoId }) });
+  },
+  adminCrmAutoAssign(employees?: string[]) {
+    return request<{ assigned: number; distribution: Record<string, number> }>("/api/v1/admin/crm/leads/auto-assign", { method: "POST", body: JSON.stringify({ employees: employees ?? null }) });
+  },
+  async adminCrmUploadLeadFile(id: number, file: File, kind?: string) {
+    const form = new FormData();
+    form.append("file", file);
+    if (kind) form.append("kind", kind);
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/v1/admin/crm/leads/${id}/files`, { method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: form });
+    const b = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(res.status, b?.message || "Upload failed.", b);
+    return b as { data: CrmLeadFile };
+  },
+  adminCrmDeleteLeadFile(id: number, fileId: number) {
+    return request<{ success: boolean }>(`/api/v1/admin/crm/leads/${id}/files/${fileId}`, { method: "DELETE" });
+  },
+  adminCrmGlobalSearch(q: string) {
+    return request<CrmSearchResult>(`/api/v1/admin/crm/search?q=${encodeURIComponent(q)}`);
+  },
+  adminCrmSalesAudit(params?: { days?: number; from?: string; to?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.days) qs.set("days", String(params.days));
+    if (params?.from) qs.set("from", params.from);
+    if (params?.to) qs.set("to", params.to);
+    const s = qs.toString();
+    return request<CrmSalesAudit>(`/api/v1/admin/crm/sales-audit${s ? `?${s}` : ""}`);
+  },
+  adminCrmSeedLeads() {
+    return request<{ success: boolean; created: number }>("/api/v1/admin/crm/leads/seed-demo", { method: "POST", body: "{}" });
+  },
+  adminCrmSimulateWhatsapp(payload: { phone: string; name?: string; text?: string }) {
+    return request<{ leadId: number; leadNo: string; conversationId: number; created: boolean }>(
+      "/api/v1/admin/crm/leads/simulate-whatsapp",
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  // ---- CRM Phase 2: Inbox + tasks ----
+  adminCrmConversations(params?: { status?: string; assigned?: number; search?: string; owner?: number | string }) {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.assigned) qs.set("assigned", String(params.assigned));
+    if (params?.search) qs.set("search", params.search);
+    if (params?.owner) qs.set("owner", String(params.owner));
+    const s = qs.toString();
+    return request<CrmInboxList>(`/api/v1/admin/crm/inbox/conversations${s ? `?${s}` : ""}`);
+  },
+  adminCrmThread(id: number) {
+    return request<CrmThread>(`/api/v1/admin/crm/inbox/conversations/${id}`);
+  },
+  adminCrmSendMessage(id: number, body: string, channel?: string) {
+    return request<{ message: CrmChatMessage; conversation: CrmConversationRow }>(`/api/v1/admin/crm/inbox/conversations/${id}/messages`, { method: "POST", body: JSON.stringify({ body, channel }) });
+  },
+  async adminCrmUploadAttachment(id: number, file: File) {
+    const form = new FormData();
+    form.append("file", file);
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/v1/admin/crm/inbox/conversations/${id}/attachments`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    });
+    const b = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(res.status, b?.message || "Upload failed.", b);
+    return b as { message: CrmChatMessage; conversation: CrmConversationRow };
+  },
+  adminCrmSimulateInbound(id: number, body?: string) {
+    return request<{ message: CrmChatMessage; conversation: CrmConversationRow }>(`/api/v1/admin/crm/inbox/conversations/${id}/simulate-inbound`, { method: "POST", body: JSON.stringify({ body }) });
+  },
+  adminCrmMarkRead(id: number) {
+    return request<{ conversation: CrmConversationRow }>(`/api/v1/admin/crm/inbox/conversations/${id}/read`, { method: "PATCH", body: "{}" });
+  },
+  adminCrmUpdateConversation(id: number, payload: Record<string, unknown>) {
+    return request<{ conversation: CrmConversationRow }>(`/api/v1/admin/crm/inbox/conversations/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+  },
+  adminCrmSetConvLeadStatus(id: number, status: string, extra?: { lostReason?: string | null; lostNote?: string | null }) {
+    return request<{ leadStatus: string; lostReason?: string | null; lostNote?: string | null }>(`/api/v1/admin/crm/inbox/conversations/${id}/lead-status`, { method: "POST", body: JSON.stringify({ status, ...(extra ?? {}) }) });
+  },
+  /** Set the conversation's lead source (e.g. after asking an Unknown customer how they found us). */
+  adminCrmSetConvLeadSource(id: number, source: string) {
+    return request<{ source: string | null; sourceDetail: string | null; sourceUrl: string | null }>(`/api/v1/admin/crm/inbox/conversations/${id}/lead-source`, { method: "POST", body: JSON.stringify({ source }) });
+  },
+  /** #5 Cached AI summary of a conversation (never calls the model). */
+  adminCrmAiSummary(conversationId: number) {
+    return request<CrmAiSummaryResponse>(`/api/v1/admin/crm/inbox/conversations/${conversationId}/ai-summary`);
+  },
+  /** #5 Generate / refresh the AI summary (calls Claude; costs money; budget-guarded server-side). */
+  /** force (super admins only, enforced by the server) regenerates a summary that is already up to date. */
+  adminCrmGenerateAiSummary(conversationId: number, force = false) {
+    return request<CrmAiSummaryResponse>(`/api/v1/admin/crm/inbox/conversations/${conversationId}/ai-summary`, { method: "POST", body: JSON.stringify(force ? { force: true } : {}) });
+  },
+  adminCrmTasks(params?: { status?: string; assigned?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.assigned) qs.set("assigned", String(params.assigned));
+    const s = qs.toString();
+    return request<CrmTaskList>(`/api/v1/admin/crm/inbox/tasks${s ? `?${s}` : ""}`);
+  },
+  adminCrmCreateTask(payload: Record<string, unknown>) {
+    return request<{ data: CrmTask }>("/api/v1/admin/crm/inbox/tasks", { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmUpdateTask(id: number, payload: Record<string, unknown>) {
+    return request<{ data: CrmTask }>(`/api/v1/admin/crm/inbox/tasks/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+  },
+  adminCrmSeedInbox() {
+    return request<{ success: boolean; created: number }>("/api/v1/admin/crm/inbox/seed-demo", { method: "POST", body: "{}" });
+  },
+  adminCrmNotifications() {
+    return request<CrmNotifications>("/api/v1/admin/crm/inbox/notifications");
+  },
+  /** Remaining Gupshup wallet credits (USD, 1 USD = 1 credit). Read-only; 60s server cache. */
+  adminCrmGupshupBalance(force = false) {
+    return request<{ data: CrmGupshupBalance }>(`/api/v1/admin/crm/inbox/gupshup-balance${force ? "?force=1" : ""}`);
+  },
+
+  // ---- CRM Phase 3: Risk Monitoring ----
+  adminCrmRiskAlerts(params?: { category?: string; severity?: string; status?: string; search?: string; source?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.category) qs.set("category", params.category);
+    if (params?.severity) qs.set("severity", params.severity);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.search) qs.set("search", params.search);
+    if (params?.source) qs.set("source", params.source);
+    const s = qs.toString();
+    return request<CrmRiskList>(`/api/v1/admin/crm/risk/alerts${s ? `?${s}` : ""}`);
+  },
+  adminCrmRiskAlert(id: number) {
+    return request<CrmRiskDetail>(`/api/v1/admin/crm/risk/alerts/${id}`);
+  },
+  adminCrmReviewAlert(id: number, payload: { status: string; notes?: string }) {
+    return request<{ data: CrmRiskAlert }>(`/api/v1/admin/crm/risk/alerts/${id}/review`, { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmScanRisk() {
+    return request<{ success: boolean; created: number; scanned: number }>("/api/v1/admin/crm/risk/scan", { method: "POST", body: "{}" });
+  },
+  adminCrmSeedRisk() {
+    return request<{ success: boolean; injected: number; created: number }>("/api/v1/admin/crm/risk/seed-demo", { method: "POST", body: "{}" });
+  },
+  /** #5 Ask Claude for a second opinion on one alert (updates aiVerdict / aiConfidence / aiReason). */
+  adminCrmAiReviewAlert(id: number) {
+    return request<{ data: CrmRiskAlert }>(`/api/v1/admin/crm/risk/alerts/${id}/ai-review`, { method: "POST", body: "{}" });
+  },
+  /** #5 Run the AI conversation reviewer now (queues conversations active in the last `days` days). */
+  adminCrmAiScanNow(days?: number) {
+    return request<CrmAiScanResult>("/api/v1/admin/crm/risk/ai-scan", { method: "POST", body: JSON.stringify(days ? { days } : {}) });
+  },
+
+  // ---- CRM #3 / #5 / #4 settings (super admin only) ----
+  adminCrmNotifySettings() {
+    return request<CrmNotifySettingsResponse>("/api/v1/admin/crm/settings/notify");
+  },
+  adminCrmSaveNotifySettings(patch: Partial<CrmNotifySettings>) {
+    return request<{ data: CrmNotifySettings }>("/api/v1/admin/crm/settings/notify", { method: "PUT", body: JSON.stringify(patch) });
+  },
+  adminCrmTestNotify() {
+    return request<CrmNotifyTestResult>("/api/v1/admin/crm/settings/notify/test", { method: "POST", body: "{}" });
+  },
+  adminCrmTelegramChats() {
+    return request<{ data: CrmTelegramChat[]; error?: string }>("/api/v1/admin/crm/settings/notify/telegram-chats");
+  },
+  adminCrmAiSettings() {
+    return request<CrmAiSettingsResponse>("/api/v1/admin/crm/settings/ai");
+  },
+  adminCrmSaveAiSettings(patch: Partial<CrmAiSettings>) {
+    return request<{ data: CrmAiSettings }>("/api/v1/admin/crm/settings/ai", { method: "PUT", body: JSON.stringify(patch) });
+  },
+  adminCrmTestAi() {
+    return request<CrmAiTestResult>("/api/v1/admin/crm/settings/ai/test", { method: "POST", body: "{}" });
+  },
+  adminCrmDealSettings() {
+    return request<CrmDealSettingsResponse>("/api/v1/admin/crm/settings/deal");
+  },
+  adminCrmSaveDealSettings(patch: Partial<CrmDealSettings>) {
+    return request<{ data: CrmDealSettings }>("/api/v1/admin/crm/settings/deal", { method: "PUT", body: JSON.stringify(patch) });
+  },
+  adminCrmRematchDeals() {
+    return request<CrmRematchResult>("/api/v1/admin/crm/settings/deal/rematch", { method: "POST", body: "{}" });
+  },
+  /** Lead source detection phrases (super admin). */
+  adminCrmSourceRules() {
+    return request<CrmSourceRulesResponse>("/api/v1/admin/crm/settings/source");
+  },
+  adminCrmSaveSourceRules(patch: Partial<CrmSourceRules>) {
+    return request<{ data: CrmSourceRules }>("/api/v1/admin/crm/settings/source", { method: "PUT", body: JSON.stringify(patch) });
+  },
+
+  // ---- CRM #4: lead ↔ storefront orders ----
+  adminCrmLeadOrders(leadId: number) {
+    return request<CrmLeadOrdersResponse>(`/api/v1/admin/crm/leads/${leadId}/orders`);
+  },
+  adminCrmLinkLeadOrder(leadId: number, orderRef: string) {
+    return request<{ data: CrmLeadOrder }>(`/api/v1/admin/crm/leads/${leadId}/orders`, { method: "POST", body: JSON.stringify({ orderRef }) });
+  },
+  adminCrmUnlinkLeadOrder(leadId: number, orderId: number) {
+    return request<{ success: boolean }>(`/api/v1/admin/crm/leads/${leadId}/orders/${orderId}`, { method: "DELETE" });
+  },
+  adminCrmLeadOrderCandidates(leadId: number) {
+    /** phones = the lead's normalised phone numbers the candidates were matched against. */
+    return request<{ data: CrmOrderCandidate[]; phones?: string[] }>(`/api/v1/admin/crm/leads/${leadId}/order-candidates`);
+  },
+
+  // ---- CRM #6: Pipeline & forecast ----
+  /**
+   * owner: an `owners[].id` from a previous report — a real user id, or a NEGATIVE name-based handle for
+   * salespeople recorded by name only; -1 = Unassigned; omit / 0 = everyone.
+   */
+  adminCrmPipeline(params?: { months?: number; owner?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.months) qs.set("months", String(params.months));
+    if (params?.owner) qs.set("owner", String(params.owner));
+    const s = qs.toString();
+    return request<CrmPipelineReport>(`/api/v1/admin/crm/sales-audit/pipeline${s ? `?${s}` : ""}`);
+  },
+
+  // ---- CRM Phase 4: Devices + Offboarding ----
+  adminCrmDevices() {
+    return request<CrmDeviceList>("/api/v1/admin/crm/devices");
+  },
+  adminCrmDevice(id: number) {
+    return request<{ data: CrmDevice; number: { id: number; phoneNumber: string } | null; note: string }>(`/api/v1/admin/crm/devices/${id}`);
+  },
+  adminCrmDeviceOptions() {
+    return request<CrmDeviceOptions>("/api/v1/admin/crm/devices/meta/options");
+  },
+  adminCrmCreateDevice(payload: Record<string, unknown>) {
+    return request<{ data: CrmDevice }>("/api/v1/admin/crm/devices", { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmUpdateDevice(id: number, payload: Record<string, unknown>) {
+    return request<{ data: CrmDevice }>(`/api/v1/admin/crm/devices/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+  },
+  adminCrmReturnDevice(id: number, revoke = true) {
+    return request<{ data: CrmDevice }>(`/api/v1/admin/crm/devices/${id}/return`, { method: "POST", body: JSON.stringify({ revoke }) });
+  },
+  adminCrmSeedDevices() {
+    return request<{ success: boolean; created: number }>("/api/v1/admin/crm/devices/seed-demo", { method: "POST", body: "{}" });
+  },
+  adminCrmOffboardings() {
+    return request<CrmOffboardingList>("/api/v1/admin/crm/offboarding");
+  },
+  adminCrmOffboarding(id: number) {
+    return request<CrmOffboardingDetail>(`/api/v1/admin/crm/offboarding/${id}`);
+  },
+  adminCrmCreateOffboarding(payload: Record<string, unknown>) {
+    return request<{ data: CrmOffboarding }>("/api/v1/admin/crm/offboarding", { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmToggleChecklist(id: number, payload: { key: string; done: boolean; note?: string }) {
+    return request<{ data: CrmOffboarding }>(`/api/v1/admin/crm/offboarding/${id}/checklist`, { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmReassignOffboardLeads(id: number, payload: { reassignToId?: number | null; reassignToName?: string }) {
+    return request<{ data: CrmOffboarding; reassigned: number }>(`/api/v1/admin/crm/offboarding/${id}/reassign-leads`, { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmCompleteOffboarding(id: number) {
+    return request<{ data: CrmOffboarding }>(`/api/v1/admin/crm/offboarding/${id}/complete`, { method: "POST", body: "{}" });
+  },
+
+  // ---- CRM Phase 5: Overview ----
+  adminCrmOverview() {
+    return request<CrmOverview>("/api/v1/admin/crm/overview");
+  },
+
+  // ---- CRM Phase 6: Lead Source Attribution ----
+  adminCrmSourceReport(month?: string) {
+    return request<CrmSourceReport>(`/api/v1/admin/crm/source/report${month ? `?month=${month}` : ""}`);
+  },
+  adminCrmSourceLeads(params?: { month?: string; source?: string; owner?: number; grade?: string; status?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.month) qs.set("month", params.month);
+    if (params?.source) qs.set("source", params.source);
+    if (params?.owner) qs.set("owner", String(params.owner));
+    if (params?.grade) qs.set("grade", params.grade);
+    if (params?.status) qs.set("status", params.status);
+    const s = qs.toString();
+    return request<CrmSourceLeadList>(`/api/v1/admin/crm/source/leads${s ? `?${s}` : ""}`);
+  },
+  adminCrmSourceMeta() {
+    return request<CrmSourceMeta>("/api/v1/admin/crm/source/meta");
+  },
+  adminCrmCampaigns() {
+    return request<CrmCampaignList>("/api/v1/admin/crm/source/campaigns");
+  },
+  adminCrmCreateCampaign(payload: Record<string, unknown>) {
+    return request<{ data: { id: number } }>("/api/v1/admin/crm/source/campaigns", { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmUpdateCampaign(id: number, payload: Record<string, unknown>) {
+    return request<{ data: { id: number } }>(`/api/v1/admin/crm/source/campaigns/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+  },
+  adminCrmSpend(month?: string) {
+    return request<CrmAdSpendList>(`/api/v1/admin/crm/source/spend${month ? `?month=${month}` : ""}`);
+  },
+  adminCrmSaveSpend(payload: Record<string, unknown>) {
+    return request<{ data: { id: number } }>("/api/v1/admin/crm/source/spend", { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmDeleteSpend(id: number) {
+    return request<{ success: boolean }>(`/api/v1/admin/crm/source/spend/${id}`, { method: "DELETE" });
+  },
+  adminCrmImportGoogleCsv(payload: { month: string; rows: { campaign: string; clicks: number; impressions: number; cost: number }[] }) {
+    return request<{ success: boolean; month: string; campaigns: number; totals: { clicks: number; impressions: number; cost: number } }>(
+      "/api/v1/admin/crm/source/import-google",
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+  adminCrmSeedSource() {
+    return request<{ success: boolean; campaigns: number; leadsAttributed: number; month: string; prev: string }>("/api/v1/admin/crm/source/seed-demo", { method: "POST", body: "{}" });
+  },
+  adminCrmTargets(month?: string) {
+    return request<CrmTargetList>(`/api/v1/admin/crm/source/targets${month ? `?month=${month}` : ""}`);
+  },
+  adminCrmSaveTarget(payload: Record<string, unknown>) {
+    return request<{ data: { id: number } }>("/api/v1/admin/crm/source/targets", { method: "POST", body: JSON.stringify(payload) });
+  },
+  adminCrmDeleteTarget(id: number) {
+    return request<{ success: boolean }>(`/api/v1/admin/crm/source/targets/${id}`, { method: "DELETE" });
+  },
+
+  // ---- CRM: Customer 360 ----
+  adminCrmCustomers(search?: string) {
+    return request<CrmCustomerList>(`/api/v1/admin/crm/customers${search ? `?search=${encodeURIComponent(search)}` : ""}`);
+  },
+  adminCrmCustomer(name: string) {
+    return request<CrmCustomerDetail>(`/api/v1/admin/crm/customers/detail?name=${encodeURIComponent(name)}`);
+  },
+  adminCrmCalendar(month?: string) {
+    return request<CrmCalendar>(`/api/v1/admin/crm/calendar${month ? `?month=${month}` : ""}`);
+  },
+  adminCrmAudit(params?: { search?: string; type?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set("search", params.search);
+    if (params?.type) qs.set("type", params.type);
+    const s = qs.toString();
+    return request<CrmAuditList>(`/api/v1/admin/crm/audit${s ? `?${s}` : ""}`);
+  },
+
+  // ---- CRM: Lead CSV import / export ----
+  async adminCrmExportLeads(params?: { status?: string; owner?: number; search?: string; source?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.owner) qs.set("owner", String(params.owner));
+    if (params?.search) qs.set("search", params.search);
+    if (params?.source) qs.set("source", params.source);
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/v1/admin/crm/leads/export${qs.toString() ? `?${qs}` : ""}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) throw new ApiError(res.status, "Export failed.");
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `crm-leads-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  async adminCrmImportLeads(file: File) {
+    const form = new FormData();
+    form.append("file", file);
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/v1/admin/crm/leads/import`, { method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: form });
+    const b = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(res.status, b?.message || "Import failed.", b);
+    return b as { success: boolean; created: number; rows: number; errors: string[] };
   },
 };
 

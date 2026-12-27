@@ -4,7 +4,8 @@ import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import AdminCrm, { type CrmView } from "@/components/admin/AdminCrm";
 
-const VIEWS: CrmView[] = ["overview", "inbox", "leads", "customers", "source", "numbers", "tasks", "calendar", "risk", "audit", "devices", "offboarding"];
+// Customers / numbers / calendar / offboarding are hidden from the CRM nav (code + routes kept); dropped here so a manual ?view= to one of them falls back to Overview.
+const VIEWS: CrmView[] = ["overview", "inbox", "leads", "source", "tasks", "risk", "audit", "saudit", "pipeline", "devices", "settings"];
 
 function CrmViewSwitch() {
   const v = useSearchParams().get("view");

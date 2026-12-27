@@ -1,19 +1,36 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
+import { api, type CrmSearchResult } from "@/lib/api";
+import NumbersPanel from "./AdminCrmNumbers";
 import LeadsPanel from "./AdminCrmLeads";
 import InboxPanel from "./AdminCrmInbox";
+import TasksPanel from "./AdminCrmTasks";
+import RiskPanel from "./AdminCrmRisk";
+import DevicesPanel from "./AdminCrmDevices";
+import OffboardingPanel from "./AdminCrmOffboarding";
+import OverviewPanel from "./AdminCrmOverview";
+import SourcePanel from "./AdminCrmSource";
+import CustomersPanel from "./AdminCrmCustomers";
+import CalendarPanel from "./AdminCrmCalendar";
+import AuditPanel from "./AdminCrmAudit";
+import SalesAuditPanel from "./AdminCrmSalesAudit";
+import PipelinePanel from "./AdminCrmPipeline";
+import SettingsPanel from "./AdminCrmSettings";
 
-// LEAD-CAPTURE CORE build: only the Leads + Inbox tabs ship to production (the rest
-// of the CRM — Overview / Source / Risk / Devices / Numbers / Customers / Calendar /
-// Audit — stays localhost-only until its OMS/Financial dependencies are also live).
-// CrmView keeps the full union so app/admin/crm/page.tsx compiles unchanged; any
-// non-core view simply falls back to Inbox/Leads below.
+export type CrmView = "overview" | "numbers" | "leads" | "inbox" | "tasks" | "risk" | "devices" | "offboarding" | "source" | "customers" | "calendar" | "audit" | "saudit" | "pipeline" | "settings";
 
-export type CrmView = "overview" | "numbers" | "leads" | "inbox" | "tasks" | "risk" | "devices" | "offboarding" | "source" | "customers" | "calendar" | "audit";
-
-const HEADERS: Partial<Record<CrmView, { title: string; sub: string }>> = {
+const HEADERS: Record<CrmView, { title: string; sub: string }> = {
+  overview: {
+    title: "CRM — Overview",
+    sub: "Your CRM at a glance — sales pipeline, inbox, follow-ups, risk and devices, tied into OMS & Financial. Each panel shows only the sections you have access to.",
+  },
+  numbers: {
+    title: "CRM — WhatsApp Number Management",
+    sub: "Company-owned WhatsApp Business numbers: assignment, connection & API status, linked devices, and per-number sales performance.",
+  },
   leads: {
     title: "CRM — Leads & Ownership",
     sub: "Every lead's ownership history and controlled handover — original owner, current owner, assigned number, reasons and audit trail.",
@@ -21,6 +38,50 @@ const HEADERS: Partial<Record<CrmView, { title: string; sub: string }>> = {
   inbox: {
     title: "CRM — Inbox",
     sub: "Conversations per lead. Replies sent through the CRM are recorded against the signed-in employee; messages from the shared WhatsApp App or a Linked Device are marked \"Sender Not Verified\".",
+  },
+  tasks: {
+    title: "CRM — Follow-up Tasks",
+    sub: "Follow-up tasks raised from the inbox or a lead handover — with due dates, assignee and status.",
+  },
+  risk: {
+    title: "CRM — Risk Monitor",
+    sub: "Management-only. Automated analysis flags potential conversation risks (EN / 中文 / BM) for human review. Alerts are potential risks, not proof of misconduct — a manager must verify before any action.",
+  },
+  devices: {
+    title: "CRM — Company Devices",
+    sub: "Asset register of company-owned phones: assignment, model, WhatsApp account, linked devices, handover / return and access-revocation status. (Records only — no remote control or wipe.)",
+  },
+  offboarding: {
+    title: "CRM — Employee Offboarding",
+    sub: "Offboarding checklist when an employee leaves — CRM access, linked-device review, phone return, lead reassignment, customer handover, account review and final management sign-off.",
+  },
+  source: {
+    title: "CRM — Lead Source & Marketing ROI",
+    sub: "Where every lead comes from — Facebook / Google ad spend vs leads, cost per lead, ROAS, who the lead went to, follow-up health, and monthly cohort revenue (closed this month vs a later month).",
+  },
+  customers: {
+    title: "CRM — Customers (360°)",
+    sub: "One unified record per customer — their leads, conversations, OMS jobs and orders in one place, pulled live across the CRM and the ERP.",
+  },
+  calendar: {
+    title: "CRM — Calendar & Reminders",
+    sub: "Follow-ups and tasks on a month view, with overdue / due-today / upcoming reminders so nothing slips.",
+  },
+  audit: {
+    title: "CRM — Audit Log",
+    sub: "A unified, searchable trail of who did what across the CRM — lead changes, number assignments, risk reviews and offboardings.",
+  },
+  saudit: {
+    title: "CRM — Sales Audit",
+    sub: "Read-only salesperson performance analysis, built entirely from stored chat history: first-response time, pending replies, response rate, and each salesperson's conversation volume and closed deals. Nothing is ever sent — no Meta fees.",
+  },
+  pipeline: {
+    title: "CRM — Pipeline & Forecast",
+    sub: "Stage-by-stage conversion, days to close, why deals are lost, actual revenue (storefront orders + OMS jobs) per month and per salesperson, and next month's revenue forecast.",
+  },
+  settings: {
+    title: "CRM — Settings",
+    sub: "Super-admin only: owner instant alerts (email / Telegram), the Claude AI reviewer & budget, lead-source detection (Facebook / Google phrases), and lead ↔ order matching.",
   },
 };
 
@@ -31,15 +92,40 @@ export default function AdminCrm({ view }: { view: CrmView }) {
   const perms = (user?.adminPermissions ?? {}) as Record<string, string>;
   const canLeads = isSuper || Boolean(perms["crm-leads"]);
   const canInbox = isSuper || Boolean(perms["crm-inbox"]);
+  const canRisk = isSuper || Boolean(perms["crm-risk"]);
+  const canDevices = isSuper || Boolean(perms["crm-devices"]);
+  const canSource = isSuper || Boolean(perms["crm-source"]);
+  const canSaudit = isSuper || Boolean(perms["crm-saudit"]);
+  const canOverview = canLeads; // overview endpoint is gated under crm-leads
 
-  const allow: Partial<Record<CrmView, boolean>> = { leads: canLeads, inbox: canInbox };
-  const firstAllowed: CrmView = canInbox ? "inbox" : "leads";
-  const effective: CrmView = allow[view] ? view : firstAllowed;
-  const h = HEADERS[effective] ?? HEADERS.inbox!;
+  // Customers / WhatsApp Numbers / Calendar / Offboarding are hidden from the CRM nav (code, routes, tables + perms all kept, reversible), so force them off here too.
+  const allow: Record<CrmView, boolean> = { overview: canOverview, numbers: false, leads: canLeads, inbox: canInbox, tasks: canInbox, risk: canRisk, devices: canDevices, offboarding: false, source: canSource, customers: false, calendar: false, audit: canLeads, saudit: canSaudit, pipeline: canSaudit, settings: isSuper };
+  // First view the user can actually open (canOverview === canLeads, so "overview" covers the leads grant);
+  // null = no CRM access at all → clean no-access state instead of rendering a panel that will only 403.
+  const firstAllowed: CrmView | null = canOverview ? "overview" : canInbox ? "inbox" : canSource ? "source" : canRisk ? "risk" : canDevices ? "devices" : canSaudit ? "saudit" : null;
+  const effective: CrmView | null = allow[view] ? view : firstAllowed;
+  if (!effective) {
+    return (
+      <div className="crm-root">
+        <div className="crm-head"><div><h1>CRM</h1><p className="crm-sub">You don&apos;t have access to any CRM section. Ask an administrator to grant one.</p></div></div>
+        <style>{CRM_CSS}</style>
+      </div>
+    );
+  }
+  const h = HEADERS[effective];
 
   const tabs: { key: CrmView; label: string; show: boolean }[] = [
+    { key: "overview", label: "Overview", show: canOverview },
     { key: "inbox", label: "Inbox", show: canInbox },
     { key: "leads", label: "Leads", show: canLeads },
+    { key: "source", label: "Lead Source", show: canSource },
+    { key: "tasks", label: "Tasks", show: canInbox },
+    { key: "risk", label: "Risk Monitor", show: canRisk },
+    { key: "audit", label: "Audit Log", show: canLeads },
+    { key: "saudit", label: "Sales Audit", show: canSaudit },
+    { key: "pipeline", label: "Pipeline & Forecast", show: canSaudit },
+    { key: "devices", label: "Devices", show: canDevices },
+    { key: "settings", label: "⚙ Settings", show: isSuper },
   ];
 
   return (
@@ -49,6 +135,7 @@ export default function AdminCrm({ view }: { view: CrmView }) {
           <h1>{h.title}</h1>
           <p className="crm-sub">{h.sub}</p>
         </div>
+        <GlobalSearch />
       </div>
 
       <div className="crm-tabs">
@@ -64,9 +151,41 @@ export default function AdminCrm({ view }: { view: CrmView }) {
         ))}
       </div>
 
-      {effective === "leads" ? <LeadsPanel /> : <InboxPanel />}
+      {effective === "overview" ? <OverviewPanel /> : effective === "numbers" ? <NumbersPanel /> : effective === "leads" ? <LeadsPanel /> : effective === "customers" ? <CustomersPanel /> : effective === "source" ? <SourcePanel /> : effective === "tasks" ? <TasksPanel /> : effective === "risk" ? <RiskPanel /> : effective === "devices" ? <DevicesPanel /> : effective === "offboarding" ? <OffboardingPanel /> : effective === "calendar" ? <CalendarPanel /> : effective === "audit" ? <AuditPanel /> : effective === "saudit" ? <SalesAuditPanel /> : effective === "pipeline" ? <PipelinePanel /> : effective === "settings" ? <SettingsPanel /> : <InboxPanel />}
 
       <style>{CRM_CSS}</style>
+    </div>
+  );
+}
+
+function GlobalSearch() {
+  const router = useRouter();
+  const [q, setQ] = useState("");
+  const [res, setRes] = useState<CrmSearchResult | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (q.trim().length < 2) { setRes(null); return; }
+    const t = setTimeout(() => { api.adminCrmGlobalSearch(q).then((r) => { setRes(r); setOpen(true); }).catch(() => {}); }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  const go = (view: string) => { setOpen(false); setQ(""); router.push(`/admin/crm?view=${view}`); };
+  return (
+    <div className="crm-gsearch">
+      <input className="crm-search" style={{ width: 230 }} placeholder="🔍 Search the CRM…" value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => res && setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 180)} />
+      {open && res && (
+        <div className="crm-gsearch-drop">
+          {res.groups.length === 0 ? <div className="crm-muted sm" style={{ padding: 10 }}>No matches.</div> : res.groups.map((g) => (
+            <div key={g.type}>
+              <div className="crm-gsearch-grouph">{g.label}</div>
+              {g.items.map((it) => (
+                <button key={`${g.type}-${it.id}`} type="button" className="crm-gsearch-item" onMouseDown={() => go(g.view)}>
+                  <b>{it.title}</b><span className="crm-muted sm">{it.sub}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -96,6 +215,7 @@ const CRM_CSS = `
 .crm-table-wrap{overflow:auto;border:1px solid var(--line-soft);border-radius:12px;}
 .crm-table{width:100%;border-collapse:collapse;font-size:13px;}
 .crm-table th{text-align:left;padding:10px 12px;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.4px;border-bottom:1px solid var(--line-soft);background:var(--panel);white-space:nowrap;}
+.crm-table th.crm-right{text-align:right;}
 .crm-table td{padding:10px 12px;border-bottom:1px solid var(--line-soft);vertical-align:middle;}
 .crm-table tr:last-child td{border-bottom:none;}
 .crm-row{cursor:pointer;}
@@ -265,8 +385,8 @@ const CRM_CSS = `
 .crm-ov-kpi-label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px;}
 .crm-ov-kpi-value{font-size:22px;font-weight:800;}
 .crm-ov-kpi-sub{font-size:11px;color:var(--muted);}
-.crm-ov-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start;}
-@media(max-width:900px){.crm-ov-grid{grid-template-columns:1fr;}}
+.crm-ov-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start;}
+@media(max-width:900px){.crm-ov-grid{grid-template-columns:minmax(0,1fr);}}
 .crm-ov-card{background:var(--panel);border:1px solid var(--line-soft);border-radius:14px;padding:16px;}
 .crm-ov-card-h{display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:14px;margin-bottom:12px;}
 .crm-funnel{display:flex;flex-direction:column;gap:8px;}

@@ -1,7 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, API_BASE, type CrmInboxList, type CrmThread, type CrmChatMessage, type CrmNotifications } from "@/lib/api";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useAuth } from "@/components/AuthProvider";
+import { api, ApiError, API_BASE, type CrmInboxList, type CrmThread, type CrmChatMessage, type CrmNotifications, type CrmGupshupBalance, type CrmWaReferral } from "@/lib/api";
+import { canOperate } from "@/lib/adminPerms";
+import { AiSummaryCard } from "./AdminCrmAiSummary";
+import { LostReasonModal } from "./AdminCrmLostReason";
+
+// Link-styled button (globals.css is parked → inline). Used for cross-tab deep-links.
+const LINK_BTN: React.CSSProperties = { background: "none", border: "none", padding: 0, margin: 0, font: "inherit", color: "#38bdf8", cursor: "pointer", textDecoration: "underline" };
 
 const LEAD_STATUS = [
   { key: "new", label: "New" }, { key: "contacted", label: "Contacted" }, { key: "quoted", label: "Quoted" },
@@ -19,7 +27,107 @@ const initials = (s: string) => (s || "?").split(/\s+/).map((w) => w[0]).join(""
 const digits = (p: string | null) => (p || "").replace(/[^\d]/g, "");
 const timeOf = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString("en-MY", { hour: "2-digit", minute: "2-digit" }) : "");
 const dayOf = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-MY", { day: "numeric", month: "short" }) : "");
+// A date-only value ("YYYY-MM-DD") → "30 Dec 2026". Parse as LOCAL midnight (no 'Z') so it never shifts a day; fall back to the raw string if unparseable.
+const fmtDay = (d: string | null) => { if (!d) return "—"; const dt = new Date(`${d}T00:00`); return isNaN(dt.getTime()) ? d : dt.toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" }); };
 const titleCase = (s: string | null) => (s ? s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "—");
+
+// Lead source (keys = the BE source list). Unknown = nobody has confirmed how the customer found us yet.
+const SOURCE_OPTIONS: { key: string; label: string }[] = [
+  { key: "unknown", label: "Unknown" }, { key: "facebook", label: "Facebook" }, { key: "google", label: "Google" },
+  { key: "referral", label: "Referral" }, { key: "walk_in", label: "Walk-in" }, { key: "web", label: "Website" },
+  { key: "phone", label: "Phone" }, { key: "whatsapp", label: "WhatsApp" }, { key: "other", label: "Other" },
+];
+const sourceKey = (s: string | null | undefined) => (!s || s === "unknown" ? "unknown" : s);
+const sourceLabel = (s: string | null | undefined) => SOURCE_OPTIONS.find((o) => o.key === sourceKey(s))?.label ?? titleCase(s ?? null);
+/** Only ever link out to / load images from http(s). */
+const httpUrl = (u: string | null | undefined) => {
+  if (!u) return null;
+  try { const x = new URL(u); return x.protocol === "http:" || x.protocol === "https:" ? x.href : null; } catch { return null; }
+};
+const isInstagramUrl = (u: string | null) => {
+  if (!u) return false;
+  try { const h = new URL(u).hostname.toLowerCase(); return h === "instagram.com" || h.endsWith(".instagram.com"); } catch { return false; }
+};
+const IXS_CSS = `
+.crm-ixs-ref{display:flex;gap:9px;align-items:flex-start;background:rgba(24,119,242,.1);border:1px solid rgba(24,119,242,.38);border-radius:9px;padding:7px 9px;margin-bottom:6px;max-width:340px;}
+.crm-ixs-ref-img{width:56px;height:56px;max-width:64px;max-height:64px;object-fit:cover;border-radius:6px;flex:0 0 auto;background:rgba(15,23,42,.5);}
+.crm-ixs-ref-main{min-width:0;display:flex;flex-direction:column;gap:2px;font-size:12px;}
+.crm-ixs-ref-k{font-size:10.5px;font-weight:800;letter-spacing:.3px;color:#93c5fd;text-transform:uppercase;}
+.crm-ixs-ref-h{font-size:12.5px;word-break:break-word;}
+.crm-ixs-ref-b{color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;}
+.crm-ixs-link{color:var(--cyan);text-decoration:none;font-weight:600;font-size:11.5px;white-space:nowrap;}
+.crm-ixs-link:hover{text-decoration:underline;}
+.crm-ixs-hint{font-size:12px;color:#fcd34d;background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.35);border-radius:8px;padding:6px 9px;margin:-4px 0 8px;line-height:1.45;}
+.crm-ixs-detail{font-size:11.5px;color:var(--muted);margin:-4px 0 8px;word-break:break-word;}
+`;
+
+// Gupshup wallet: every WhatsApp message is billed from a prepaid USD wallet (1 credit = 1 USD).
+// Refresh cadence is slow on purpose — the BE caches 60s and Gupshup rate-limits.
+const BALANCE_POLL_MS = 60_000;
+const BALANCE_LOW = 10; // amber at/below
+const BALANCE_CRITICAL = 5; // red at/below (Gupshup's own low-balance email fires at $5)
+
+function GupshupBalanceChip() {
+  const [b, setB] = useState<CrmGupshupBalance | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback((force = false) => {
+    if (force) setBusy(true);
+    api.adminCrmGupshupBalance(force)
+      .then((r) => setB(r.data))
+      .catch(() => setB({ configured: true, ok: false, balance: null, currency: null, overDraftLimit: null, fetchedAt: null, error: "Could not load balance" }))
+      .finally(() => setBusy(false));
+  }, []);
+  useEffect(() => {
+    load();
+    const h = setInterval(() => { if (typeof document === "undefined" || !document.hidden) load(); }, BALANCE_POLL_MS);
+    return () => clearInterval(h);
+  }, [load]);
+
+  const box: React.CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "8px 12px", marginBottom: 10, borderRadius: 10, border: "1px solid rgba(148,163,184,.25)", background: "rgba(15,23,42,.55)", fontSize: 13 };
+  const refreshBtn = (
+    <button type="button" className="crm-btn ghost sm" onClick={() => load(true)} disabled={busy} title="Refresh balance · 刷新余额" style={{ marginLeft: "auto" }}>
+      {busy ? "…" : "↻"}
+    </button>
+  );
+
+  if (!b) return <div style={box}><span>💳 Gupshup 余额</span><span className="crm-muted">读取中…</span></div>;
+
+  if (!b.configured) {
+    return (
+      <div style={box}>
+        <span>💳 Gupshup 余额</span>
+        <span className="crm-muted" style={{ fontSize: 12 }}>未设置 · 需在后端 .env 填 GUPSHUP_APP_ID + GUPSHUP_WALLET_TOKEN</span>
+      </div>
+    );
+  }
+
+  if (!b.ok || b.balance == null) {
+    return (
+      <div style={{ ...box, borderColor: "rgba(245,158,11,.5)" }}>
+        <span>💳 Gupshup 余额</span>
+        <span style={{ color: "#f59e0b", fontSize: 12 }}>读取失败 · {b.error || "unknown error"}</span>
+        {refreshBtn}
+      </div>
+    );
+  }
+
+  const bal = b.balance;
+  const color = bal <= BALANCE_CRITICAL ? "#ef4444" : bal <= BALANCE_LOW ? "#f59e0b" : "#22c55e";
+  const fmt = bal.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  const at = b.fetchedAt ? new Date(b.fetchedAt).toLocaleTimeString("en-MY", { hour: "2-digit", minute: "2-digit" }) : "";
+  return (
+    <div style={{ ...box, borderColor: color }}>
+      <span>💳 Gupshup 剩余</span>
+      <b style={{ color, fontSize: 16 }}>{fmt}</b>
+      <span className="crm-muted" style={{ fontSize: 12 }}>credits (≈ {b.currency || "USD"} {fmt})</span>
+      {bal <= BALANCE_CRITICAL && <span style={{ color: "#ef4444", fontSize: 12, fontWeight: 600 }}>⚠ 余额偏低,请尽快充值</span>}
+      {bal > BALANCE_CRITICAL && bal <= BALANCE_LOW && <span style={{ color: "#f59e0b", fontSize: 12 }}>余额不多了</span>}
+      {b.overDraftLimit != null && b.overDraftLimit !== 0 && <span className="crm-muted" style={{ fontSize: 11 }}>透支额度 {b.overDraftLimit}</span>}
+      {at && <span className="crm-muted" style={{ fontSize: 11 }}>更新于 {at}</span>}
+      {refreshBtn}
+    </div>
+  );
+}
 
 export default function InboxPanel() {
   const [list, setList] = useState<CrmInboxList | null>(null);
@@ -44,13 +152,30 @@ export default function InboxPanel() {
   useEffect(() => { const t = setTimeout(loadList, 150); return () => clearTimeout(t); }, [loadList]);
   useEffect(() => loadNotif(), [loadNotif]);
 
+  // Guard against out-of-order thread loads: a slow fetch for a previously-clicked conversation must not
+  // overwrite the thread (or mark-as-read) for the one now open. Only the latest openThread call wins.
+  const openSeq = useRef(0);
   const openThread = useCallback((id: number) => {
+    const seq = ++openSeq.current;
     setSelected(id); setThread(null);
     api.adminCrmThread(id).then((t) => {
+      if (seq !== openSeq.current) return;
       setThread(t);
       if (t.data.unreadCount > 0) api.adminCrmMarkRead(id).then(() => { loadList(); loadNotif(); }).catch(() => {});
     }).catch(() => {});
   }, [loadList, loadNotif]);
+
+  // Deep-link: Risk Monitor / Sales Audit push ?conversation=<id> to open a specific thread here.
+  // Runs once on mount (the panel remounts when switching into the Inbox view), then clears the param.
+  const router = useRouter();
+  const sp = useSearchParams();
+  const deepLinked = useRef(false);
+  useEffect(() => {
+    if (deepLinked.current) return;
+    deepLinked.current = true;
+    const cid = Number(sp.get("conversation"));
+    if (cid) { openThread(cid); router.replace("/admin/crm?view=inbox"); }
+  }, [sp, openThread, router]);
 
   // Quietly refresh the open thread in place (no "Loading…" flash, no scroll jump):
   // only swap state when a new message actually arrived, and mark-as-read if the
@@ -90,6 +215,8 @@ export default function InboxPanel() {
 
   return (
     <div className="crm-inbox-wrap">
+      <style>{IXS_CSS}</style>
+      <GupshupBalanceChip />
       {notif && (notif.summary.unreadConversations > 0 || notif.summary.overdueTasks > 0 || notif.summary.dueToday > 0) && (
         <div className="crm-inbox-notif">
           🔔 <b>{notif.summary.unreadConversations}</b> unread · <b>{notif.summary.openTasks}</b> open tasks
@@ -133,7 +260,7 @@ export default function InboxPanel() {
               <button key={c.id} type="button" className={`crm-convo${selected === c.id ? " is-active" : ""}`} onClick={() => openThread(c.id)}>
                 <span className="crm-avatar">{initials(c.customerName)}</span>
                 <span className="crm-convo-main">
-                  <span className="crm-convo-top"><b>{c.customerName}</b><span className="crm-convo-time">{c.lastMessageAt ? dayOf(c.lastMessageAt) : ""}</span></span>
+                  <span className="crm-convo-top">{c.leadStatus && <span className="crm-dot" style={{ background: STATUS_DOT[c.leadStatus] ?? "#64748b", marginRight: 5 }} title={c.leadStatus} />}<b>{c.customerName}</b><span className="crm-convo-time">{c.lastMessageAt ? dayOf(c.lastMessageAt) : ""}</span></span>
                   <span className="crm-convo-prev">{c.lastMessageDirection === "outbound" ? "↩ " : ""}{c.lastMessagePreview || "No messages"}</span>
                   <span style={{ fontSize: 10, color: c.ownerName ? "#60a5fa" : "#64748b", marginTop: 2 }}>👤 {c.ownerName || "未分配 Unassigned"}</span>
                 </span>
@@ -217,9 +344,58 @@ function mediaSrc(url: string): string {
 
 function Bubble({ m }: { m: CrmChatMessage }) {
   const out = m.direction === "outbound";
+  const del = !!m.isDeleted;
+  // The ⚑ risk flags become click-throughs to the Risk Monitor (filtered by category) — but only
+  // for viewers who can open Risk (matches AdminCrm's allow.risk); otherwise they stay informational.
+  const router = useRouter();
+  const { user } = useAuth();
+  const canRisk = Boolean(user?.isSuperAdmin) || Boolean(((user?.adminPermissions ?? {}) as Record<string, string>)["crm-risk"]);
   return (
     <div className={`crm-msg ${out ? "out" : "in"}`}>
-      <div className="crm-bubble">
+      <div className="crm-bubble" style={del ? { opacity: 0.85, borderLeft: "3px solid rgba(239,68,68,.55)" } : undefined}>
+        {del && (
+          <div style={{ marginBottom: 5 }}>
+            <span
+              title="此讯息已在 WhatsApp 被删除,CRM 仍保留内容 / Deleted on WhatsApp — kept in CRM"
+              style={{
+                fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 999, whiteSpace: "nowrap",
+                color: "#fecaca", background: "rgba(239,68,68,.16)", border: "1px solid rgba(239,68,68,.45)",
+              }}
+            >
+              🚫 已在 WhatsApp 删除 / Deleted{m.deletedSource === "business" ? " · 员工" : m.deletedSource === "customer" ? " · 客户" : ""}
+            </span>
+          </div>
+        )}
+        {m.riskFlags && m.riskFlags.length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 5 }}>
+            {m.riskFlags.map((f, i) => {
+              const hot = f.severity === "critical" || f.severity === "high";
+              const med = f.severity === "medium";
+              const chipStyle: React.CSSProperties = {
+                fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 999, whiteSpace: "nowrap",
+                color: hot ? "#fecaca" : med ? "#fde68a" : "#e2e8f0",
+                background: hot ? "rgba(239,68,68,.18)" : med ? "rgba(245,158,11,.18)" : "rgba(148,163,184,.18)",
+                border: `1px solid ${hot ? "rgba(239,68,68,.5)" : med ? "rgba(245,158,11,.5)" : "rgba(148,163,184,.4)"}`,
+              };
+              return canRisk ? (
+                <button
+                  key={i}
+                  type="button"
+                  title={`管理层风险标记 / Risk flag: ${f.label} — 点击在 Risk Monitor 复核`}
+                  style={{ ...chipStyle, cursor: "pointer" }}
+                  onClick={() => router.push(`/admin/crm?view=risk&category=${f.category}`)}
+                >
+                  ⚑ {f.label}
+                </button>
+              ) : (
+                <span key={i} title={`管理层风险标记 / Risk flag: ${f.label} — 在 Risk Monitor 复核`} style={chipStyle}>
+                  ⚑ {f.label}
+                </span>
+              );
+            })}
+          </div>
+        )}
+        {!out && m.referral && <ReferralCard r={m.referral} />}
         {m.attachments.map((a, i) => {
           const src = mediaSrc(a.url);
           if (a.type === "image")
@@ -253,7 +429,39 @@ function Bubble({ m }: { m: CrmChatMessage }) {
   );
 }
 
+/**
+ * The Facebook / Instagram ad or post the customer tapped to start this chat (Meta Click-to-WhatsApp referral).
+ * The link is http(s)-only; the creative thumbnail is https-only (the server also keeps it only on a Meta CDN),
+ * loaded without a referrer and hidden if it fails.
+ */
+function ReferralCard({ r }: { r: CrmWaReferral }) {
+  const [thumbOk, setThumbOk] = useState(true);
+  const url = httpUrl(r.sourceUrl);
+  const httpsOnly = (u: string | null | undefined) => { const h = httpUrl(u); return h && h.startsWith("https:") ? h : null; };
+  const thumb = httpsOnly(r.thumbnailUrl) || httpsOnly(r.imageUrl);
+  const kind = (r.sourceType || "").toLowerCase() === "post" ? "post" : "ad";
+  const where = isInstagramUrl(url) ? "an Instagram" : "a Facebook";
+  return (
+    <div className="crm-ixs-ref">
+      {thumb && thumbOk && <img className="crm-ixs-ref-img" src={thumb} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setThumbOk(false)} />}
+      <div className="crm-ixs-ref-main">
+        <span className="crm-ixs-ref-k">📣 From {where} {kind}</span>
+        {r.headline && <b className="crm-ixs-ref-h">{r.headline}</b>}
+        {r.body && <span className="crm-ixs-ref-b" title={r.body}>{r.body}</span>}
+        {url && <a className="crm-ixs-link" href={url} target="_blank" rel="noreferrer noopener">Open {kind} ↗</a>}
+      </div>
+    </div>
+  );
+}
+
 function ContextPanel({ thread, onBack, onRefresh, loadNotif, loadList }: { thread: CrmThread; onBack: () => void; onRefresh: () => void; loadNotif: () => void; loadList: () => void }) {
+  const router = useRouter();
+  // Only link to the Leads panel when this viewer can actually open it (matches AdminCrm's allow.leads),
+  // else show the lead no. as plain text so there's no dead link for partial-grant admins.
+  const { user } = useAuth();
+  const canLeads = Boolean(user?.isSuperAdmin) || Boolean(((user?.adminPermissions ?? {}) as Record<string, string>)["crm-leads"]);
+  // Generating an AI summary costs money → needs Inbox operate (edit) access; the BE enforces the same (POST).
+  const canInboxEdit = canOperate(user, "crm-inbox");
   const c = thread.data;
   const lead = thread.lead;
   const [convStatus, setConvStatus] = useState(c.status);
@@ -261,11 +469,45 @@ function ContextPanel({ thread, onBack, onRefresh, loadNotif, loadList }: { thre
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDue, setTaskDue] = useState("");
   const [busy, setBusy] = useState(false);
+  const [askLost, setAskLost] = useState(false);
+  // Lead source (how the customer found us): the salesperson records it here once they've asked an Unknown lead.
+  const [leadSource, setLeadSource] = useState(sourceKey(lead?.source));
+  const [srcDetail, setSrcDetail] = useState<string | null>(lead?.sourceDetail ?? null);
+  const [srcUrl, setSrcUrl] = useState<string | null>(httpUrl(lead?.sourceUrl));
+  const [savingSource, setSavingSource] = useState(false);
+  // The panel is reused across conversations: a save that resolves after switching threads must not paint the new one.
+  const convIdRef = useRef(c.id);
 
-  useEffect(() => { setConvStatus(thread.data.status); setLeadStatus(thread.lead?.status ?? ""); }, [thread]);
+  useEffect(() => {
+    convIdRef.current = thread.data.id;
+    setConvStatus(thread.data.status); setLeadStatus(thread.lead?.status ?? "");
+    setLeadSource(sourceKey(thread.lead?.source)); setSrcDetail(thread.lead?.sourceDetail ?? null); setSrcUrl(httpUrl(thread.lead?.sourceUrl));
+  }, [thread]);
 
   const changeConvStatus = async (v: string) => { setConvStatus(v); try { await api.adminCrmUpdateConversation(c.id, { status: v }); loadList(); } catch { /* ignore */ } };
-  const changeLeadStatus = async (v: string) => { setLeadStatus(v); try { await api.adminCrmSetConvLeadStatus(c.id, v); loadList(); } catch { /* ignore */ } };
+  // #6 Moving the lead to Lost asks WHY first (same reasons as the Leads panel); other statuses save at once.
+  const changeLeadStatus = async (v: string, lost?: { reason: string; note: string }) => {
+    if (v === "lost" && !lost) { setAskLost(true); return; }
+    const prevStatus = leadStatus;
+    setLeadStatus(v);
+    try { await api.adminCrmSetConvLeadStatus(c.id, v, lost ? { lostReason: lost.reason, lostNote: lost.note || null } : undefined); loadList(); }
+    catch (e) { setLeadStatus(prevStatus); alert(e instanceof ApiError ? e.message : "Could not change the lead status."); }
+  };
+  const changeLeadSource = async (v: string) => {
+    const convId = c.id;
+    const prev = { source: leadSource, detail: srcDetail, url: srcUrl };
+    setLeadSource(v); setSavingSource(true);
+    try {
+      const r = await api.adminCrmSetConvLeadSource(convId, v);
+      if (convIdRef.current !== convId) return;
+      setLeadSource(sourceKey(r.source)); setSrcDetail(r.sourceDetail ?? null); setSrcUrl(httpUrl(r.sourceUrl));
+    } catch (e) {
+      if (convIdRef.current !== convId) return;
+      setLeadSource(prev.source); setSrcDetail(prev.detail); setSrcUrl(prev.url);
+      alert(e instanceof ApiError ? e.message : "Could not change the lead source.");
+    } finally { setSavingSource(false); }
+  };
+  const srcIsPost = /^(facebook|instagram) post\b/i.test(srcDetail || "");
   const addTask = async () => {
     if (!taskTitle.trim() || busy) return;
     setBusy(true);
@@ -285,23 +527,43 @@ function ContextPanel({ thread, onBack, onRefresh, loadNotif, loadList }: { thre
         {c.customerPhone && <a className="crm-btn ghost sm" href={`tel:${c.customerPhone}`}>📞 Call</a>}
       </div>
 
+      {/* #5 One-click Claude summary of this conversation (cached per conversation; regenerate on demand). */}
+      <AiSummaryCard conversationId={c.id} canGenerate={canInboxEdit} canForce={Boolean(user?.isSuperAdmin)} />
+
       <label className="crm-field"><span>Conversation Status</span>
-        <select value={convStatus} onChange={(e) => changeConvStatus(e.target.value)}>
+        <select value={convStatus} disabled={!canInboxEdit} title={canInboxEdit ? undefined : "View-only access"} onChange={(e) => changeConvStatus(e.target.value)}>
           <option value="open">Open</option><option value="pending">Pending</option><option value="closed">Closed</option>
         </select>
       </label>
 
       {lead && (
         <>
-          <div className="crm-sec-title">Lead · {lead.leadNo}</div>
+          <div className="crm-sec-title">Lead · {canLeads ? <button type="button" style={LINK_BTN} title="Open full lead" onClick={() => router.push(`/admin/crm?view=leads&lead=${lead.id}`)}>{lead.leadNo}</button> : lead.leadNo}</div>
           <label className="crm-field"><span>Lead Status</span>
-            <select value={leadStatus} onChange={(e) => changeLeadStatus(e.target.value)}>
+            <select value={leadStatus} disabled={!canInboxEdit} title={canInboxEdit ? undefined : "View-only access"} onChange={(e) => changeLeadStatus(e.target.value)}>
               {LEAD_STATUS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
             </select>
           </label>
+          {canInboxEdit ? (
+            <label className="crm-field"><span>Source</span>
+              <select value={leadSource} disabled={savingSource} onChange={(e) => changeLeadSource(e.target.value)}>
+                {SOURCE_OPTIONS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+                {!SOURCE_OPTIONS.some((s) => s.key === leadSource) && <option value={leadSource}>{titleCase(leadSource)}</option>}
+              </select>
+            </label>
+          ) : (
+            <div className="crm-ctx-kv"><span>Source</span><b>{sourceLabel(leadSource)}</b></div>
+          )}
+          {leadSource === "unknown" && <div className="crm-ixs-hint">⚠ Ask how they found us (Facebook / Google / referral…){canInboxEdit ? ", then set the source above." : "."}</div>}
+          {(srcDetail || srcUrl) && (
+            <div className="crm-ixs-detail">
+              {srcDetail}
+              {srcUrl && <>{srcDetail ? " · " : ""}<a className="crm-ixs-link" href={srcUrl} target="_blank" rel="noreferrer noopener">{srcIsPost ? "Open post ↗" : "Open ad ↗"}</a></>}
+            </div>
+          )}
           <div className="crm-ctx-kv"><span>Owner</span><b>{lead.currentOwnerName || "—"}</b></div>
           <div className="crm-ctx-kv"><span>Est. Value</span><b>{rm(lead.estValue)}</b></div>
-          {lead.nextFollowupAt && <div className="crm-ctx-kv"><span>Next Follow-up</span><b>{lead.nextFollowupAt}</b></div>}
+          {lead.nextFollowupAt && <div className="crm-ctx-kv"><span>Next Follow-up</span><b>{fmtDay(lead.nextFollowupAt)}</b></div>}
         </>
       )}
 
@@ -327,16 +589,25 @@ function ContextPanel({ thread, onBack, onRefresh, loadNotif, loadList }: { thre
       <div className="crm-tasklist">
         {thread.tasks.length === 0 ? <span className="crm-muted sm">No tasks.</span> : thread.tasks.map((t) => (
           <label key={t.id} className={`crm-task${t.status === "done" ? " is-done" : ""}`}>
-            <input type="checkbox" checked={t.status === "done"} onChange={(e) => toggleTask(t.id, e.target.checked)} />
+            <input type="checkbox" checked={t.status === "done"} disabled={!canInboxEdit} onChange={(e) => toggleTask(t.id, e.target.checked)} />
             <span className="crm-task-main"><b>{t.title}</b>{t.dueDate && <span className="crm-muted sm"> · due {t.dueDate}</span>}</span>
           </label>
         ))}
       </div>
-      <div className="crm-task-add">
-        <input className="crm-search" style={{ flex: 1, minWidth: 0 }} placeholder="New follow-up task…" value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} />
-        <input type="date" className="crm-select" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} />
-        <button type="button" className="crm-btn primary sm" onClick={addTask} disabled={busy || !taskTitle.trim()}>Add</button>
-      </div>
+      {canInboxEdit && (
+        <div className="crm-task-add">
+          <input className="crm-search" style={{ flex: 1, minWidth: 0 }} placeholder="New follow-up task…" value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} />
+          <input type="date" className="crm-select" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} />
+          <button type="button" className="crm-btn primary sm" onClick={addTask} disabled={busy || !taskTitle.trim()}>Add</button>
+        </div>
+      )}
+      {askLost && lead && (
+        <LostReasonModal
+          leadLabel={`${lead.leadNo} · ${c.customerName}`}
+          onCancel={() => setAskLost(false)}
+          onConfirm={async (reason, note) => { setAskLost(false); await changeLeadStatus("lost", { reason, note }); }}
+        />
+      )}
     </div>
   );
 }
