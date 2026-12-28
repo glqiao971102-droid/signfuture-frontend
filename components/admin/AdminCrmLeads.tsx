@@ -39,6 +39,25 @@ const httpUrl = (u: string | null | undefined) => {
   if (!u) return null;
   try { const x = new URL(u); return x.protocol === "http:" || x.protocol === "https:" ? x.href : null; } catch { return null; }
 };
+/** Asked before a lead is taken out of Leads, here and in the Inbox. A Won lead takes its sale out of the lead reports with it. */
+export const removeLeadConfirm = (name: string, won: boolean, amount?: number | null) =>
+  `Remove ${name} from Leads?\n\nThe chat stays in the Inbox and new messages from this number won't create a lead. You can put them back any time.` +
+  (won ? `\n\nThis lead is Won${amount != null ? ` (${rm(amount)})` : ""} — that sale also leaves the lead reports.` : "");
+/**
+ * Other leads with the same number leave together with it: the server names them first and waits for a second yes.
+ * That yes is only good for what was read: when the answer has changed meanwhile (a deal closed, one more lead), it asks again.
+ */
+export async function removeAsking<T>(remove: (together: boolean) => Promise<T>): Promise<T> {
+  for (let agreed = ""; ; ) {
+    try { return await remove(false); }
+    catch (e) {
+      if (!(e instanceof ApiError) || e.code !== "OTHER_LEADS") throw e;
+      if (e.message === agreed) return remove(true);
+      if (!confirm(`${e.message}\n\nRemove them all?`)) throw e;
+      agreed = e.message;
+    }
+  }
+}
 const LS_CSS = `
 .crm-ls-src{display:inline-flex;align-items:center;gap:6px;}
 .crm-ls-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto;}
@@ -51,6 +70,11 @@ const LS_CSS = `
 .crm-ls-ask{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;}
 .crm-ls-ask .crm-chip:disabled{opacity:.55;cursor:default;}
 .crm-ls-unk{color:#fcd34d;}
+.crm-btn.crm-ls-quiet{color:var(--muted);}
+.crm-ls-out{scroll-margin:74px 0 16px;}
+.crm-ls-out .crm-btn{margin-top:8px;}
+.crm-ls-out .crm-err{margin-top:8px;}
+.crm-ls-jump{background:none;border:none;padding:0;font:inherit;font-weight:700;color:inherit;text-decoration:underline;cursor:pointer;}
 `;
 
 export default function LeadsPanel() {
@@ -63,6 +87,8 @@ export default function LeadsPanel() {
   const [number, setNumber] = useState(0);
   const [search, setSearch] = useState("");
   const [source, setSource] = useState("");
+  const [removed, setRemoved] = useState(false); // list the people taken out of Leads as existing contacts, not the leads
+  const [listRemoved, setListRemoved] = useState(false); // which of the two `list` holds
   const [selected, setSelected] = useState<number | null>(null);
   const [detail, setDetail] = useState<CrmLeadDetail | null>(null);
   const [mode, setMode] = useState<"list" | "board">("list");
@@ -78,25 +104,55 @@ export default function LeadsPanel() {
   const [isLocal, setIsLocal] = useState(false);
   useEffect(() => { setIsLocal(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname)); }, []);
 
+  // Always load with the filters now on screen (an action may finish after they changed) and keep only the newest answer,
+  // so removed people and leads can never show up in each other's list.
+  const filters = { status: tab || undefined, owner: owner || undefined, number: number || undefined, search: search || undefined, source: source || undefined, removed: removed || undefined };
+  const filtersRef = useRef(filters);
+  useEffect(() => { filtersRef.current = filters; });
+  const listReq = useRef(0);
   const load = useCallback(() => {
-    api.adminCrmLeads({ status: tab || undefined, owner: owner || undefined, number: number || undefined, search: search || undefined, source: source || undefined })
-      .then(setList).catch((e) => setErr(e instanceof ApiError ? e.message : "Could not load."));
-  }, [tab, owner, number, search, source]);
-  useEffect(() => { const t = setTimeout(load, 150); return () => clearTimeout(t); }, [load]);
+    const f = filtersRef.current;
+    const n = ++listReq.current;
+    return api.adminCrmLeads(f)
+      .then((r) => { if (n === listReq.current) { setErr(null); setList(r); setListRemoved(Boolean(f.removed)); } })
+      .catch((e) => { if (n === listReq.current) setErr(e instanceof ApiError ? e.message : "Could not load."); });
+  }, []);
+  useEffect(() => { const t = setTimeout(load, 150); return () => clearTimeout(t); }, [load, tab, owner, number, search, source, removed]);
 
   const [detailNonce, setDetailNonce] = useState(0);
   const openDetail = useCallback((id: number) => { setSelected(id); setDetailNonce((n) => n + 1); }, []);
   // Fetch the selected lead's detail OFF `selected` (not inline in openDetail) so a deep-link that sets
   // the selection during mount still loads the drawer even when the mount-time fetch result is lost to a
   // StrictMode remount or the router.replace that clears the ?lead= param. `selected` is the source of truth.
+  const quietId = useRef<number | null>(null); // this lead's next re-read must not blank the drawer (see onMoved)
   useEffect(() => {
     if (selected == null) { setDetail(null); return; }
     let alive = true;
-    setDetail(null);
+    if (quietId.current !== selected) setDetail(null);
+    quietId.current = null;
     api.adminCrmLead(selected).then((d) => { if (alive) setDetail(d); }).catch(() => {});
     return () => { alive = false; };
   }, [selected, detailNonce]);
   const refresh = () => { load(); if (selected != null) setDetailNonce((n) => n + 1); };
+  const selectedRef = useRef<number | null>(null);
+  useEffect(() => { selectedRef.current = selected; }, [selected]);
+  // A lead left Leads or came back: the drawer stays open and shows it, so undoing it is one click. The list goes first,
+  // so both change together: on a phone it sits above the drawer and would push the banner out of view again.
+  const onMoved = async (row: CrmLead) => {
+    await load();
+    if (selectedRef.current !== row.id) return; // another lead was opened meanwhile
+    setDetail((d) => (d?.data.id === row.id ? { ...d, data: row } : d));
+    quietId.current = row.id;
+    setDetailNonce((n) => n + 1);
+  };
+  /** Re-read the list and the open lead without blanking the drawer (a form opened on it would lose what was typed). */
+  const reread = () => { quietId.current = selectedRef.current; refresh(); };
+  /** Refused because a colleague took the lead out of Leads meanwhile → show it as it is now. */
+  const onRefused = (e: unknown) => { if (e instanceof ApiError && e.code === "NOT_IN_LEADS") reread(); };
+  const logContact = async (id: number) => {
+    try { await api.adminCrmUpdateLead(id, { lastContact: true }); reread(); }
+    catch (e) { alert(e instanceof ApiError ? e.message : "Could not log the contact."); onRefused(e); }
+  };
 
   // Deep-link: Overview funnel pushes ?status=<key>, Inbox / Risk push ?lead=<id>.
   // Runs once on mount (the panel remounts when switching into the Leads view), then clears the params.
@@ -121,7 +177,7 @@ export default function LeadsPanel() {
       setLostAsk({ id, label: row ? `${row.leadNo} · ${row.customerName}` : "" });
       return;
     }
-    try { await api.adminCrmUpdateLead(id, lost ? { status, lostReason: lost.reason, lostNote: lost.note || null } : { status }); refresh(); } catch (e) { alert(e instanceof ApiError ? e.message : "Failed."); }
+    try { await api.adminCrmUpdateLead(id, lost ? { status, lostReason: lost.reason, lostNote: lost.note || null } : { status }); reread(); } catch (e) { alert(e instanceof ApiError ? e.message : "Failed."); onRefused(e); }
   };
   const autoAssign = async () => {
     if (!confirm("Round-robin all unassigned leads across the sales team?")) return;
@@ -139,7 +195,11 @@ export default function LeadsPanel() {
     setSimming(true);
     try {
       const r = await api.adminCrmSimulateWhatsapp({ phone, text });
-      alert(r.created ? `New lead ${r.leadNo} created from ${phone}.` : `${phone} already existed — logged a new incoming message on ${r.leadNo}.`);
+      alert(
+        r.created ? `New lead ${r.leadNo} created from ${phone}.`
+        : r.leadNo ? `${phone} already existed — logged a new incoming message on ${r.leadNo}.`
+        : `No lead created — ${phone} is not a new number${r.known ? ` (${titleCase(r.known)})` : ""}. The message is in the Inbox.`
+      );
       load();
     } catch (e) { alert(e instanceof ApiError ? e.message : "Failed."); } finally { setSimming(false); }
   };
@@ -151,21 +211,31 @@ export default function LeadsPanel() {
     finally { setImporting(false); if (fileRef.current) fileRef.current.value = ""; }
   };
 
-  if (err) return <div className="crm-err">{err}</div>;
+  // Once the list is up, a refresh that fails only shows its error on top: the open lead and a half-filled form stay.
+  if (err && !list) return <div className="crm-err">{err}</div>;
   if (!list) return <p className="crm-muted">Loading…</p>;
 
   const opt = list.options;
   const count = (k: string) => (k === "" ? list.summary.total : list.summary.byStatus[k] ?? 0);
   const unknownCount = list.unknownSourceCount ?? 0;
+  const removedCount = list.removedCount ?? 0;
+  const rows = removed === listRemoved ? list.data : null; // null while switching between the two lists
+  const noLeads = removedCount > 0 && !source // that number ignores the source filter
+    ? `No leads match, but ${removedCount} existing contact${removedCount === 1 ? " does" : "s do"} — tap “Existing contacts” above.`
+    : search ? "No leads match. If this person wrote before, look for the chat in the Inbox first: existing contacts are kept out of Leads."
+    : "No leads here.";
+  // The chip's number ignores the source filter, so that one is cleared: the list then shows exactly that many people.
+  const toggleRemoved = () => { setSource(""); setRemoved(!removed); };
 
   return (
     <div>
       <style>{LS_CSS}</style>
+      {err && <div className="crm-err" style={{ margin: "0 0 12px" }}>{err}</div>}
       <div className="crm-tabs" style={{ marginBottom: 12 }}>
-        <button type="button" className={`crm-tab${tab === "" ? " is-active" : ""}`} style={{ padding: "6px 13px" }} onClick={() => setTab("")}>All <b style={{ marginLeft: 4 }}>{count("")}</b></button>
+        <button type="button" className={`crm-tab${tab === "" ? " is-active" : ""}`} style={{ padding: "6px 13px" }} onClick={() => setTab("")}>All {!removed && <b style={{ marginLeft: 4 }}>{count("")}</b>}</button>
         {opt.statuses.map((st) => (
           <button key={st.key} type="button" className={`crm-tab${tab === st.key ? " is-active" : ""}`} style={{ padding: "6px 13px" }} onClick={() => setTab(tab === st.key ? "" : st.key)}>
-            <span className="crm-dot" style={{ background: STATUS_DOT[st.key], display: "inline-block", marginRight: 6, verticalAlign: "middle" }} />{st.label} <b style={{ marginLeft: 2 }}>{count(st.key)}</b>
+            <span className="crm-dot" style={{ background: STATUS_DOT[st.key], display: "inline-block", marginRight: 6, verticalAlign: "middle" }} />{st.label} {!removed && <b style={{ marginLeft: 2 }}>{count(st.key)}</b>}
           </button>
         ))}
       </div>
@@ -184,7 +254,7 @@ export default function LeadsPanel() {
           <option value="">All Sources</option>
           {opt.sources.map((s) => <option key={s} value={s}>{sourceLabel(s)}</option>)}
         </select>
-        {(unknownCount > 0 || source === "unknown") && (
+        {!removed && (unknownCount > 0 || source === "unknown") && (
           <button
             type="button"
             className={`crm-chip crm-ls-chip${source === "unknown" ? " is-active" : ""}`}
@@ -194,24 +264,43 @@ export default function LeadsPanel() {
             ⚠ {unknownCount} lead{unknownCount === 1 ? "" : "s"} with unknown source{source === "unknown" ? " ✕" : ""}
           </button>
         )}
+        {(removedCount > 0 || removed) && (
+          <button
+            type="button"
+            className={`crm-chip${removed ? " is-active" : ""}`}
+            onClick={toggleRemoved}
+            title={removed ? "Back to the leads" : "Show the people who were taken out of Leads as existing contacts"}
+          >
+            👥 Existing contacts ({removedCount}){removed ? " ✕" : ""}
+          </button>
+        )}
         <span style={{ flex: 1 }} />
-        <div className="crm-modeswitch" style={{ marginRight: 2 }}>
-          <button type="button" className={`crm-modeswitch-btn${mode === "list" ? " is-active" : ""}`} onClick={() => setMode("list")}>List</button>
-          <button type="button" className={`crm-modeswitch-btn${mode === "board" ? " is-active" : ""}`} onClick={() => setMode("board")}>Board</button>
-        </div>
-        {isLocal && canEditLeads && list.data.length === 0 && count("") === 0 && <button type="button" className="crm-btn ghost sm" onClick={seed} disabled={seeding}>{seeding ? "Seeding…" : "Seed Demo Leads"}</button>}
-        {canEditLeads && <button type="button" className="crm-btn ghost sm" onClick={autoAssign} disabled={assigning}>{assigning ? "Assigning…" : "⚖ Auto-assign"}</button>}
-        <button type="button" className="crm-btn ghost sm" onClick={() => setModal("duplicates")}>⧉ Duplicates</button>
-        {isLocal && canEditLeads && <button type="button" className="crm-btn ghost sm" onClick={simWhatsapp} disabled={simming} title="Localhost test: simulate a customer messaging your WhatsApp">{simming ? "…" : "📲 Simulate WhatsApp"}</button>}
-        {canEditLeads && <input ref={fileRef} type="file" hidden accept=".csv,text/csv" onChange={onImport} />}
-        {canEditLeads && <button type="button" className="crm-btn ghost sm" onClick={() => fileRef.current?.click()} disabled={importing}>{importing ? "Importing…" : "⤓ Import CSV"}</button>}
-        <button type="button" className="crm-btn ghost sm" onClick={exportCsv}>⤒ Export CSV</button>
-        {canEditLeads && <button type="button" className="crm-btn primary sm" onClick={() => setModal("create")}>+ New Lead</button>}
+        {/* The board, export, auto-assign, import… all work on the leads, so they would mislead beside the removed people. */}
+        {removed ? (
+          <button type="button" className="crm-btn ghost sm" onClick={toggleRemoved}>← Back to Leads</button>
+        ) : (
+          <>
+            <div className="crm-modeswitch" style={{ marginRight: 2 }}>
+              <button type="button" className={`crm-modeswitch-btn${mode === "list" ? " is-active" : ""}`} onClick={() => setMode("list")}>List</button>
+              <button type="button" className={`crm-modeswitch-btn${mode === "board" ? " is-active" : ""}`} onClick={() => setMode("board")}>Board</button>
+            </div>
+            {isLocal && canEditLeads && list.data.length === 0 && count("") === 0 && <button type="button" className="crm-btn ghost sm" onClick={seed} disabled={seeding}>{seeding ? "Seeding…" : "Seed Demo Leads"}</button>}
+            {canEditLeads && <button type="button" className="crm-btn ghost sm" onClick={autoAssign} disabled={assigning}>{assigning ? "Assigning…" : "⚖ Auto-assign"}</button>}
+            <button type="button" className="crm-btn ghost sm" onClick={() => setModal("duplicates")}>⧉ Duplicates</button>
+            {isLocal && canEditLeads && <button type="button" className="crm-btn ghost sm" onClick={simWhatsapp} disabled={simming} title="Localhost test: simulate a customer messaging your WhatsApp">{simming ? "…" : "📲 Simulate WhatsApp"}</button>}
+            {canEditLeads && <input ref={fileRef} type="file" hidden accept=".csv,text/csv" onChange={onImport} />}
+            {canEditLeads && <button type="button" className="crm-btn ghost sm" onClick={() => fileRef.current?.click()} disabled={importing}>{importing ? "Importing…" : "⤓ Import CSV"}</button>}
+            <button type="button" className="crm-btn ghost sm" onClick={exportCsv}>⤒ Export CSV</button>
+            {canEditLeads && <button type="button" className="crm-btn primary sm" onClick={() => setModal("create")}>+ New Lead</button>}
+          </>
+        )}
       </div>
 
+      {removed && <div className="crm-note"><span>👥</span><span><b>Not in Leads.</b> These people were taken out of Leads as existing contacts. Their chats are still in the Inbox — open a row to see the history or put the person back.</span></div>}
+
       <div className="crm-grid">
-        {mode === "board" ? (
-          <KanbanBoard rows={list.data} statuses={opt.statuses} selected={selected} onSelect={openDetail} onMove={moveLead} canMove={canEditLeads} />
+        {mode === "board" && !removed ? (
+          <KanbanBoard rows={rows ?? []} statuses={opt.statuses} selected={selected} onSelect={openDetail} onMove={moveLead} canMove={canEditLeads} />
         ) : (
           <div className="crm-table-wrap">
             <table className="crm-table">
@@ -219,16 +308,20 @@ export default function LeadsPanel() {
                 <tr><th>Lead No.</th><th>Customer</th><th>Owner</th><th>Source</th><th>Status</th><th>Est. Value</th></tr>
               </thead>
               <tbody>
-                {list.data.length === 0 ? (
-                  <tr><td colSpan={6} className="crm-muted" style={{ padding: 16 }}>No leads match. Create one or seed demo leads.</td></tr>
+                {!rows ? (
+                  <tr><td colSpan={6} className="crm-muted" style={{ padding: 16 }}>Loading…</td></tr>
+                ) : rows.length === 0 ? (
+                  <tr><td colSpan={6} className="crm-muted" style={{ padding: 16 }}>{removed ? "No existing contacts match." : noLeads}</td></tr>
                 ) : (
-                  list.data.map((l) => (
+                  rows.map((l) => (
                     <tr key={l.id} className={`crm-row${selected === l.id ? " is-active" : ""}`} onClick={() => openDetail(l.id)}>
                       <td className="crm-mono">{l.leadNo}</td>
                       <td>{l.customerName}{l.customerPhone && <div className="crm-muted sm">{l.customerPhone}</div>}</td>
                       <td><span className="crm-pill"><span className="crm-avatar" style={{ width: 24, height: 24, fontSize: 9 }}>{initials(l.currentOwnerName || "?")}</span>{l.currentOwnerName || "—"}</span></td>
                       <td className="sm">
-                        {isUnknownSource(l.source) ? (
+                        {isUnknownSource(l.source) && removed ? (
+                          <span className="crm-muted">Unknown</span>
+                        ) : isUnknownSource(l.source) ? (
                           <span className="crm-badge crm-badge-amber" title="Nobody has confirmed how this customer found us yet — ask them">Unknown — ask customer</span>
                         ) : (
                           <span className="crm-ls-src"><span className="crm-ls-dot" style={{ background: SOURCE_COLOR[l.source!] ?? "#64748b" }} />{sourceLabel(l.source)}</span>
@@ -251,16 +344,16 @@ export default function LeadsPanel() {
           ) : !detail ? (
             <p className="crm-muted">Loading…</p>
           ) : (
-            <LeadDetail detail={detail} onEdit={() => setModal("edit")} onReassign={() => setModal("reassign")} onConvert={() => setModal("convert")} onRefresh={refresh} onContacted={async () => { await api.adminCrmUpdateLead(detail.data.id, { lastContact: true }); refresh(); }} isLocal={isLocal} />
+            <LeadDetail detail={detail} onEdit={() => setModal("edit")} onReassign={() => setModal("reassign")} onConvert={() => setModal("convert")} onRefresh={reread} onRefused={onRefused} onMoved={onMoved} onOpen={openDetail} onContacted={() => logContact(detail.data.id)} isLocal={isLocal} />
           )}
         </div>
       </div>
 
       {modal === "create" && <LeadFormModal options={opt} onClose={() => setModal(null)} onSaved={(id) => { setModal(null); load(); openDetail(id); }} />}
-      {modal === "edit" && detail && <EditLeadModal detail={detail} options={opt} onClose={() => setModal(null)} onSaved={() => { setModal(null); refresh(); }} />}
-      {modal === "reassign" && detail && <ReassignModal detail={detail} options={opt} onClose={() => setModal(null)} onSaved={() => { setModal(null); refresh(); }} />}
+      {modal === "edit" && detail && <EditLeadModal detail={detail} options={opt} onClose={() => setModal(null)} onRefused={onRefused} onSaved={() => { setModal(null); refresh(); }} />}
+      {modal === "reassign" && detail && <ReassignModal detail={detail} options={opt} onClose={() => setModal(null)} onRefused={onRefused} onSaved={() => { setModal(null); refresh(); }} />}
       {modal === "convert" && detail && <ConvertModal detail={detail} onClose={() => setModal(null)} onSaved={() => { setModal(null); refresh(); }} />}
-      {modal === "duplicates" && <DuplicatesModal canMerge={canEditLeads} onClose={() => setModal(null)} onMerged={() => load()} />}
+      {modal === "duplicates" && <DuplicatesModal canMerge={canEditLeads} onClose={() => setModal(null)} onMerged={refresh} />}
       {lostAsk && (
         <LostReasonModal
           leadLabel={lostAsk.label}
@@ -276,14 +369,45 @@ function Badge({ status, label }: { status: string; label: string }) {
   return <span className={`crm-badge crm-badge-${STATUS_BADGE[status] ?? "muted"}`}>{label}</span>;
 }
 
-function LeadDetail({ detail, onEdit, onReassign, onConvert, onRefresh, onContacted, isLocal }: { detail: CrmLeadDetail; onEdit: () => void; onReassign: () => void; onConvert: () => void; onRefresh: () => void; onContacted: () => void; isLocal: boolean }) {
+function LeadDetail({ detail, onEdit, onReassign, onConvert, onRefresh, onRefused, onMoved, onOpen, onContacted, isLocal }: { detail: CrmLeadDetail; onEdit: () => void; onReassign: () => void; onConvert: () => void; onRefresh: () => void; onRefused: (e: unknown) => void; onMoved: (row: CrmLead) => Promise<void>; onOpen: (id: number) => void; onContacted: () => void; isLocal: boolean }) {
   const l = detail.data;
   // Deep-link to this lead's live Inbox conversation (completes the Leads↔Inbox round-trip), gated on
   // the viewer's Inbox grant so it isn't a dead link for leads-only admins.
   const router = useRouter();
   const { user } = useAuth();
   const canInbox = Boolean(user?.isSuperAdmin) || Boolean(((user?.adminPermissions ?? {}) as Record<string, string>)["crm-inbox"]);
-  const canEditLeads = canOperate(user, "crm-leads");
+  // Out of Leads (existing contact, or merged away) → everything here is read-only except putting it back.
+  const inactive = l.active === false;
+  const canOperateLeads = canOperate(user, "crm-leads");
+  const canEditLeads = canOperateLeads && !inactive;
+  const [moving, setMoving] = useState(false);
+  const [moveErr, setMoveErr] = useState<{ text: string; leadId?: number; leadNo?: string } | null>(null);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const outRef = useRef<HTMLDivElement>(null);
+  const justMoved = useRef(false);
+  // The button sits far below the banner (most of all on a phone): bring the banner with its undo into view.
+  useEffect(() => { if (inactive && justMoved.current) outRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); justMoved.current = false; }, [inactive]);
+  const move = async () => {
+    if (moving || (!inactive && !confirm(removeLeadConfirm(l.customerName, l.status === "won", l.wonAmount)))) return;
+    setMoving(true); setMoveErr(null);
+    try {
+      const r = await (inactive ? api.adminCrmMoveLead(l.id, "restore") : removeAsking((together) => api.adminCrmMoveLead(l.id, "existing", together)));
+      justMoved.current = true;
+      await onMoved(r.data); // still busy until the list and this drawer show the result
+    } catch (e) {
+      const text = e instanceof ApiError ? e.message : inactive ? "Could not put this lead back." : "Could not remove this lead.";
+      const { leadId, leadNo } = e as { leadId?: number; leadNo?: string }; // another lead with the number is in the way → which one
+      if (alive.current) setMoveErr({ text, leadId, leadNo });
+      else alert(`${l.customerName}: ${text}`);
+    } finally { setMoving(false); }
+  };
+  const moveErrBox = moveErr && (
+    <div className="crm-err">
+      {moveErr.text}
+      {moveErr.leadId != null && <> <button type="button" className="crm-ls-jump" onClick={() => onOpen(moveErr.leadId!)}>Open {moveErr.leadNo ?? "that lead"}</button></>}
+    </div>
+  );
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -301,13 +425,25 @@ function LeadDetail({ detail, onEdit, onReassign, onConvert, onRefresh, onContac
         <Badge status={l.status} label={titleCase(l.status)} />
       </div>
 
+      {inactive && (
+        <div className="crm-note crm-ls-out" ref={outRef}>
+          <span>👥</span>
+          <div>
+            <b>{l.inactiveReason === "merged" ? "Merged into another lead" : l.inactiveReason === "existing" ? "Not in Leads — existing contact" : "Not in Leads"}</b>
+            <div>{l.inactiveReason === "merged" ? "Its chats, tasks and history moved there." : "The chat stays in the Inbox. New messages from this number don't create a lead, and this one is not counted in the lead reports."}</div>
+            {l.inactiveReason === "existing" && canOperateLeads && <button type="button" className="crm-btn primary sm" onClick={move} disabled={moving}>{moving ? "Putting back…" : "↩ Put back in Leads"}</button>}
+            {moveErrBox}
+          </div>
+        </div>
+      )}
+
       <div className="crm-draw-body">
         <Kv label="Current Owner" value={l.currentOwnerName || "Unassigned"} />
         <Kv label="Original Owner" value={l.originalOwnerName || l.currentOwnerName || "—"} />
         <Kv label="Assigned WhatsApp Number" value={detail.number ? detail.number.phoneNumber : "—"} />
         <Kv label="Contact" value={l.customerPhone || "—"} />
         {l.company && <Kv label="Company" value={l.company} />}
-        <SourceRow lead={l} canEdit={canEditLeads} onChanged={onRefresh} />
+        <SourceRow lead={l} canEdit={canEditLeads} onChanged={onRefresh} onRefused={onRefused} />
         <Kv label="Est. Value" value={rm(l.estValue)} />
         {l.grade && <Kv label="Grade (档次)" value={titleCase(l.grade)} />}
         <div className="crm-kv"><span className="crm-kv-l">Marketing Consent (PDPA)</span><span className="crm-kv-v">
@@ -332,8 +468,11 @@ function LeadDetail({ detail, onEdit, onReassign, onConvert, onRefresh, onContac
         <div className="crm-draw-actions">
           <button type="button" className="crm-btn ghost sm" onClick={onEdit}>✎ Edit</button>
           <button type="button" className="crm-btn primary sm" onClick={onReassign}>⇄ Reassign / Handover</button>
+          {/* `active` is missing on a server without the feature → no button that would only fail. */}
+          {l.active != null && <button type="button" className="crm-btn ghost sm crm-ls-quiet" onClick={move} disabled={moving} title="Not a new enquiry? Take this person out of Leads — the chat stays in the Inbox">{moving ? "Removing…" : "Existing contact — remove from Leads"}</button>}
         </div>
       )}
+      {!inactive && moveErrBox && <div style={{ marginBottom: 10 }}>{moveErrBox}</div>}
       {l.linkedOmsNo ? (
         <div className="crm-note" style={{ marginBottom: 10 }}><span>🔗</span><span>Converted to OMS <b>{l.linkedOmsNo}</b>.</span></div>
       ) : isLocal && canEditLeads ? (
@@ -355,7 +494,7 @@ function LeadDetail({ detail, onEdit, onReassign, onConvert, onRefresh, onContac
       )}
 
       {/* #4 Storefront orders this lead turned into (auto-matched by phone, or linked by hand). */}
-      <LinkedOrders key={l.id} leadId={l.id} canEdit={canEditLeads} onChanged={onRefresh} />
+      <LinkedOrders key={`${l.id}-${l.status}`} leadId={l.id} canEdit={canEditLeads} onChanged={onRefresh} />
 
       <div className="crm-sec-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <span>Files &amp; Attachments</span>
@@ -392,7 +531,7 @@ function LeadDetail({ detail, onEdit, onReassign, onConvert, onRefresh, onContac
         <div className="crm-timeline">
           {detail.events.map((e) => (
             <div key={e.id} className="crm-tl">
-              <span className="crm-tl-dot" style={{ background: e.type === "owner_changed" ? "#f59e0b" : e.type === "status_changed" ? "#a855f7" : e.type === "created" ? "#22c55e" : e.type === "order_linked" ? "#38bdf8" : e.type === "source_changed" ? "#14b8a6" : "#64748b" }} />
+              <span className="crm-tl-dot" style={{ background: e.type === "owner_changed" ? "#f59e0b" : e.type === "status_changed" ? "#a855f7" : e.type === "created" || e.type === "restored" ? "#22c55e" : e.type === "order_linked" ? "#38bdf8" : e.type === "source_changed" ? "#14b8a6" : "#64748b" }} />
               <div className="crm-tl-body">
                 <b>{eventLabel(e)}</b>
                 <div className="crm-tl-meta">{fmtDate(e.at)}{e.actorName ? ` · by ${e.actorName}` : ""}{e.authorizedByName && e.authorizedByName !== e.actorName ? ` · auth ${e.authorizedByName}` : ""}</div>
@@ -413,6 +552,8 @@ function eventLabel(e: { type: string; from: string | null; to: string | null; p
   if (e.type === "owner_changed") return `Ownership: ${e.previousOwnerName || "—"} → ${e.newOwnerName || "—"}`;
   if (e.type === "status_changed") return `Status: ${titleCase(e.from)} → ${titleCase(e.to)}`;
   if (e.type === "contacted") return "Contact logged";
+  if (e.type === "marked_existing") return "Removed from Leads — existing contact";
+  if (e.type === "restored") return "Put back in Leads";
   if (e.type === "number_assigned") return "WhatsApp number assigned";
   if (e.type === "order_linked") return `Storefront order linked${e.to ? ` — ${e.to}` : ""}`;
   if (e.type === "order_unlinked") return `Storefront order unlinked${e.from ? ` — ${e.from}` : ""}`;
@@ -433,25 +574,27 @@ function Kv({ label, value }: { label: string; value: string }) {
  * Lead source in the drawer: how it was detected (+ the Facebook ad / post it came from), and — while it is still
  * Unknown — one-tap answers for the salesperson once they've asked the customer how they found us.
  */
-function SourceRow({ lead, canEdit, onChanged }: { lead: CrmLead; canEdit: boolean; onChanged: () => void }) {
+function SourceRow({ lead, canEdit, onChanged, onRefused }: { lead: CrmLead; canEdit: boolean; onChanged: () => void; onRefused: (e: unknown) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { if (lead.active !== false) setErr(null); }, [lead.active]); // back in Leads → "put it back first" is done
   const unknown = isUnknownSource(lead.source);
+  const ask = unknown && lead.active !== false; // nothing to find out about someone who is not a lead any more
   const url = httpUrl(lead.sourceUrl);
   const isPost = /^(facebook|instagram) post\b/i.test(lead.sourceDetail || "");
   const pick = async (s: string) => {
     setBusy(s); setErr(null);
     try { await api.adminCrmUpdateLead(lead.id, { source: s }); onChanged(); }
-    catch (e) { setErr(e instanceof ApiError ? e.message : "Could not save the source."); }
+    catch (e) { setErr(e instanceof ApiError ? e.message : "Could not save the source."); onRefused(e); }
     finally { setBusy(null); }
   };
   return (
     <div className="crm-kv">
       <span className="crm-kv-l">Source</span>
       <span className="crm-kv-v">
-        {unknown ? (
+        {ask ? (
           <span className="crm-badge crm-badge-amber">Unknown — ask customer</span>
-        ) : (
+        ) : unknown ? "Unknown" : (
           <span className="crm-ls-src"><span className="crm-ls-dot" style={{ background: SOURCE_COLOR[lead.source!] ?? "#64748b" }} />{sourceLabel(lead.source)}</span>
         )}
       </span>
@@ -461,7 +604,7 @@ function SourceRow({ lead, canEdit, onChanged }: { lead: CrmLead; canEdit: boole
           {url && <>{lead.sourceDetail ? " · " : ""}<a className="crm-ls-link" href={url} target="_blank" rel="noreferrer noopener">{isPost ? "View post ↗" : "View ad ↗"}</a></>}
         </span>
       )}
-      {unknown && (canEdit ? (
+      {ask && (canEdit ? (
         <div className="crm-ls-ask">
           <span className="crm-muted sm">Customer says:</span>
           {CONFIRM_SOURCES.map((s) => (
@@ -548,32 +691,35 @@ function LeadFormModal({ options, onClose, onSaved }: { options: CrmLeadOptions;
   );
 }
 
-function EditLeadModal({ detail, options, onClose, onSaved }: { detail: CrmLeadDetail; options: CrmLeadOptions; onClose: () => void; onSaved: () => void }) {
+function EditLeadModal({ detail, options, onClose, onSaved, onRefused }: { detail: CrmLeadDetail; options: CrmLeadOptions; onClose: () => void; onSaved: () => void; onRefused: (e: unknown) => void }) {
   const l = detail.data;
-  const initialSource = l.source || "unknown";
-  const [f, setF] = useState({ customerName: l.customerName, customerPhone: l.customerPhone || "", company: l.company || "", source: initialSource, status: l.status, number: l.whatsappNumberId || 0, estValue: l.estValue != null ? String(l.estValue) : "", nextFollowupAt: l.nextFollowupAt || "", linkedOmsNo: l.linkedOmsNo || "", notes: l.notes || "", grade: l.grade || "", marketingConsent: l.marketingConsent || "unknown", consentSource: l.consentSource || "", lostReason: l.lostReason || "", lostNote: l.lostNote || "" });
+  // As they were when the form opened: the drawer behind it may be re-read meanwhile.
+  const [opened] = useState({ source: l.source || "unknown", status: l.status });
+  const [f, setF] = useState({ customerName: l.customerName, customerPhone: l.customerPhone || "", company: l.company || "", ...opened, number: l.whatsappNumberId || 0, estValue: l.estValue != null ? String(l.estValue) : "", nextFollowupAt: l.nextFollowupAt || "", linkedOmsNo: l.linkedOmsNo || "", notes: l.notes || "", grade: l.grade || "", marketingConsent: l.marketingConsent || "unknown", consentSource: l.consentSource || "", lostReason: l.lostReason || "", lostNote: l.lostNote || "" });
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const set = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
   // Newly moving to Lost requires a reason; an already-lost lead may keep "Unspecified" (legacy data).
-  const needsLostReason = f.status === "lost" && l.status !== "lost" && !f.lostReason;
+  const needsLostReason = f.status === "lost" && opened.status !== "lost" && !f.lostReason;
 
   const save = async () => {
     setSaving(true); setErr(null);
     try {
       await api.adminCrmUpdateLead(l.id, {
         customerName: f.customerName, customerPhone: f.customerPhone || null, company: f.company || null,
-        status: f.status, whatsappNumberId: f.number || null,
+        whatsappNumberId: f.number || null,
         estValue: f.estValue === "" ? null : Number(f.estValue), nextFollowupAt: f.nextFollowupAt || null,
         linkedOmsNo: f.linkedOmsNo || null, notes: f.notes || null,
         grade: f.grade || null, marketingConsent: f.marketingConsent, consentSource: f.consentSource || null,
-        // Source only when changed HERE: the drawer's copy may be stale (a later ad click, or a colleague
-        // confirming it in the Inbox) and re-sending it would undo that and wipe the detected ad / post detail.
-        ...(f.source !== initialSource ? { source: f.source } : {}),
+        // Source and status only when changed HERE: the form's copy may be stale (a later ad click, a colleague
+        // confirming the source in the Inbox or closing the deal). Re-sending it would undo that, and wipe the
+        // detected ad / post detail or the won amount.
+        ...(f.source !== opened.source ? { source: f.source } : {}),
+        ...(f.status !== opened.status ? { status: f.status } : {}),
         ...(f.status === "lost" ? { lostReason: f.lostReason || null, lostNote: f.lostNote || null } : {}),
       });
       onSaved();
-    } catch (e) { setErr(e instanceof ApiError ? e.message : "Save failed."); } finally { setSaving(false); }
+    } catch (e) { setErr(e instanceof ApiError ? e.message : "Save failed."); onRefused(e); } finally { setSaving(false); }
   };
 
   return (
@@ -612,7 +758,7 @@ function EditLeadModal({ detail, options, onClose, onSaved }: { detail: CrmLeadD
   );
 }
 
-function ReassignModal({ detail, options, onClose, onSaved }: { detail: CrmLeadDetail; options: CrmLeadOptions; onClose: () => void; onSaved: () => void }) {
+function ReassignModal({ detail, options, onClose, onSaved, onRefused }: { detail: CrmLeadDetail; options: CrmLeadOptions; onClose: () => void; onSaved: () => void; onRefused: (e: unknown) => void }) {
   const l = detail.data;
   const [owner, setOwner] = useState("");
   const [reason, setReason] = useState("");
@@ -626,7 +772,7 @@ function ReassignModal({ detail, options, onClose, onSaved }: { detail: CrmLeadD
       const e = options.employees.find((x) => x.name === owner);
       await api.adminCrmReassignLead(l.id, { newOwnerId: e?.id ?? null, newOwnerName: owner, reason, handoverNotes: notes || null });
       onSaved();
-    } catch (e) { setErr(e instanceof ApiError ? e.message : "Reassign failed."); } finally { setSaving(false); }
+    } catch (e) { setErr(e instanceof ApiError ? e.message : "Reassign failed."); onRefused(e); } finally { setSaving(false); }
   };
 
   return (

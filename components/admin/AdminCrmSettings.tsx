@@ -3,13 +3,14 @@
 import { NotifySettingsSection } from "./AdminCrmNotifySettings";
 import { AiSettingsSection } from "./AdminCrmAiSettings";
 import { DealSettingsSection } from "./AdminCrmDealSettings";
+import { KnownContactsSection } from "./AdminCrmKnownContactsSettings";
 import { SourceRulesSection } from "./AdminCrmSourceSettings";
 
 /**
  * CRM Settings (view=settings) — SUPER ADMIN ONLY (the tab is hidden for everyone else and
  * every /admin/crm/settings/* endpoint re-checks super-admin on the server).
- * Four independent sections, each owned by its feature:
- *   🔔 Owner Alerts (#3)   🤖 Claude AI (#5)   🧭 Lead Source Detection   🔗 Deal Matching (#4)
+ * Five independent sections, each owned by its feature:
+ *   🔔 Owner Alerts (#3)   🤖 Claude AI (#5)   🧭 Lead Source Detection   👥 Existing Contacts   🔗 Deal Matching (#4)
  * Secrets (API keys / bot tokens) are never entered here — only in the server .env.
  */
 export default function SettingsPanel() {
@@ -21,6 +22,7 @@ export default function SettingsPanel() {
       <NotifySettingsSection />
       <AiSettingsSection />
       <SourceRulesSection />
+      <KnownContactsSection />
       <DealSettingsSection />
     </div>
   );

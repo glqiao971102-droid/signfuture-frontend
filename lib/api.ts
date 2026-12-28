@@ -422,6 +422,8 @@ export type CrmLead = {
   sourceDetail?: string | null;
   /** The Facebook / Instagram ad or post the customer clicked from (http/https only). */
   sourceUrl?: string | null;
+  /** false = not in Leads any more; inactiveReason says why: "existing" (someone we already knew) | "merged" (into another lead). */
+  active?: boolean; inactiveReason?: string | null;
 };
 export type CrmLostReason = { key: string; label: string };
 export type CrmLeadOptions = {
@@ -433,6 +435,8 @@ export type CrmLeadList = {
   data: CrmLead[]; summary: { total: number; byStatus: Record<string, number> }; options: CrmLeadOptions;
   /** ACTIVE leads in this view (same status / owner / number / search filters) whose source is still Unknown — the salesperson confirms it with the customer. */
   unknownSourceCount?: number;
+  /** People taken OUT of Leads as existing contacts, under the same status / owner / number / search filters (list them with `removed`). */
+  removedCount?: number;
 };
 export type CrmDuplicateCluster = { key: string; by: string; value: string | null; leads: { id: number; leadNo: string; customer: string; phone: string | null; owner: string | null; status: string; source: string | null; linkedOmsNo: string | null; createdAt: string | null }[] };
 export type CrmDuplicateList = { data: CrmDuplicateCluster[]; count: number };
@@ -455,6 +459,13 @@ export type CrmSearchGroup = { type: string; label: string; view: string; items:
 export type CrmSearchResult = { groups: CrmSearchGroup[] };
 
 // ---- CRM Phase 2: Mobile Inbox + tasks ----
+/** Why a chat is not in Leads: we already knew the number (ordered before, imported contact, marked by a person…). */
+export type CrmKnown = {
+  /** marked | order | old_order | job | installation | imported | quoted — or, only a hint: account | staff_first. */
+  reason: string; label: string; detail: string | null; at: string | null;
+  /** true = not sure, a person has to say whether this is a new enquiry ("To check"). */
+  needsCheck: boolean;
+};
 export type CrmConversationRow = {
   id: number; leadId: number | null; whatsappNumberId: number | null;
   customerName: string; customerPhone: string | null;
@@ -462,8 +473,10 @@ export type CrmConversationRow = {
   status: string; lastMessageAt: string | null; lastMessagePreview: string | null;
   lastMessageDirection: string | null; unreadCount: number; leadStatus: string | null;
   ownerId: number | null; ownerName: string | null;
+  /** Existing contact, kept out of Leads. null while there is an active lead; missing on a server without the feature. */
+  known?: CrmKnown | null;
 };
-export type CrmInboxList = { data: CrmConversationRow[]; summary: { total: number; open: number; unread: number }; employees: CrmEmployee[] };
+export type CrmInboxList = { data: CrmConversationRow[]; summary: { total: number; open: number; unread: number; toCheck?: number }; employees: CrmEmployee[] };
 export type CrmChatAttachment = { name: string; url: string; type: string };
 export type CrmChatMessage = {
   id: number; direction: string; body: string | null; attachments: CrmChatAttachment[];
@@ -498,6 +511,8 @@ export type CrmThread = {
     sourceDetail?: string | null; sourceUrl?: string | null;
     currentOwnerName: string | null; estValue: number | null; nextFollowupAt: string | null;
   } | null;
+  /** The chat's lead when it was taken out of Leads (`lead` is the ACTIVE one only). */
+  removedLead?: { id: number; leadNo: string } | null;
   number: { id: number; phoneNumber: string } | null;
   messages: CrmChatMessage[];
   jobs: { omsNo: string; sales: number; status: string; orderDate: string | null }[];
@@ -517,7 +532,7 @@ export type CrmGupshupBalance = {
 };
 
 export type CrmNotifications = {
-  summary: { unreadConversations: number; openTasks: number; overdueTasks: number; dueToday: number };
+  summary: { unreadConversations: number; openTasks: number; overdueTasks: number; dueToday: number; toCheck?: number };
   items: { kind: string; severity: string; title: string; detail: string | null; at: string | null; conversationId?: number; taskId?: number }[];
 };
 
@@ -734,6 +749,22 @@ export type CrmSourceRulesResponse = {
   limits: { maxPhrases: number; maxChars: number; minChars: number };
   /** Active leads by bucket (unknown = not yet confirmed). */
   counts: { unknown: number; facebook: number; google: number; total: number };
+};
+
+// ---- CRM: existing contacts (numbers we already know are kept out of Leads) ----
+export type CrmKnownContactsInfo = {
+  /** Distinct phone numbers per kind of evidence. */
+  counts: { orders: number; oldOrders: number; accounts: number; installations: number; imported: number; marked: number; staffFirst: number };
+  lastImport: { at: string | null; by: string | null } | null;
+  limits: { maxMb: number; maxNumbers: number };
+};
+export type CrmKnownImportResult = {
+  added: number; already: number; invalid: number; total: number;
+  /** "To check" chats whose number is in the list → now existing contacts. */
+  confirmed: number;
+  /** Current leads whose number is in the list (the first 50) — only reported, never removed. */
+  matchingLeads: { id: number; leadNo: string; customerName: string; customerPhone: string | null }[];
+  matchingCount: number;
 };
 
 // ---- CRM #6: Pipeline & forecast ----
@@ -2074,13 +2105,15 @@ export const api = {
   adminCrmEmployees() {
     return request<{ data: CrmEmployee[] }>("/api/v1/admin/crm/numbers/meta/employees");
   },
-  adminCrmLeads(params?: { status?: string; owner?: number; number?: number; search?: string; source?: string }) {
+  /** removed = list the people taken out of Leads as existing contacts instead of the leads. */
+  adminCrmLeads(params?: { status?: string; owner?: number; number?: number; search?: string; source?: string; removed?: boolean }) {
     const qs = new URLSearchParams();
     if (params?.status) qs.set("status", params.status);
     if (params?.owner) qs.set("owner", String(params.owner));
     if (params?.number) qs.set("number", String(params.number));
     if (params?.search) qs.set("search", params.search);
     if (params?.source) qs.set("source", params.source);
+    if (params?.removed) qs.set("removed", "1");
     const s = qs.toString();
     return request<CrmLeadList>(`/api/v1/admin/crm/leads${s ? `?${s}` : ""}`);
   },
@@ -2107,6 +2140,18 @@ export const api = {
   },
   adminCrmMergeLead(id: number, intoId: number) {
     return request<{ merged: string; into: string }>(`/api/v1/admin/crm/leads/${id}/merge`, { method: "POST", body: JSON.stringify({ intoId }) });
+  },
+  /**
+   * "existing" takes a lead out of Leads: the person is an existing contact. Chat and history stay; "restore" undoes it.
+   * 409 ACTIVE_LEAD_EXISTS = another lead with the number is in the way; 409 OTHER_LEADS = other leads with the number would
+   * leave too, repeat with `together` to take them all. Both errors also carry that lead's leadId / leadNo.
+   */
+  async adminCrmMoveLead(id: number, to: "existing" | "restore", together = false) {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/v1/admin/crm/leads/${id}/${to}`, { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ together }) });
+    const b = await res.json().catch(() => null);
+    if (!res.ok) throw Object.assign(new ApiError(res.status, b?.message || (to === "restore" ? "Could not put this lead back." : "Could not remove this lead."), b?.error ?? null), { leadId: b?.leadId, leadNo: b?.leadNo });
+    return b as { data: CrmLead };
   },
   adminCrmAutoAssign(employees?: string[]) {
     return request<{ assigned: number; distribution: Record<string, number> }>("/api/v1/admin/crm/leads/auto-assign", { method: "POST", body: JSON.stringify({ employees: employees ?? null }) });
@@ -2138,20 +2183,23 @@ export const api = {
   adminCrmSeedLeads() {
     return request<{ success: boolean; created: number }>("/api/v1/admin/crm/leads/seed-demo", { method: "POST", body: "{}" });
   },
+  /** known = the number was already known (a CrmKnown reason) → a chat but no lead, so leadId / leadNo are missing. */
   adminCrmSimulateWhatsapp(payload: { phone: string; name?: string; text?: string }) {
-    return request<{ leadId: number; leadNo: string; conversationId: number; created: boolean }>(
+    return request<{ leadId?: number; leadNo?: string; conversationId: number; created: boolean; known?: string }>(
       "/api/v1/admin/crm/leads/simulate-whatsapp",
       { method: "POST", body: JSON.stringify(payload) }
     );
   },
 
   // ---- CRM Phase 2: Inbox + tasks ----
-  adminCrmConversations(params?: { status?: string; assigned?: number; search?: string; owner?: number | string }) {
+  /** type: leads | existing (every chat without a lead) | check (only those a person still has to confirm). */
+  adminCrmConversations(params?: { status?: string; assigned?: number; search?: string; owner?: number | string; type?: string }) {
     const qs = new URLSearchParams();
     if (params?.status) qs.set("status", params.status);
     if (params?.assigned) qs.set("assigned", String(params.assigned));
     if (params?.search) qs.set("search", params.search);
     if (params?.owner) qs.set("owner", String(params.owner));
+    if (params?.type) qs.set("type", params.type);
     const s = qs.toString();
     return request<CrmInboxList>(`/api/v1/admin/crm/inbox/conversations${s ? `?${s}` : ""}`);
   },
@@ -2189,6 +2237,14 @@ export const api = {
   /** Set the conversation's lead source (e.g. after asking an Unknown customer how they found us). */
   adminCrmSetConvLeadSource(id: number, source: string) {
     return request<{ source: string | null; sourceDetail: string | null; sourceUrl: string | null }>(`/api/v1/admin/crm/inbox/conversations/${id}/lead-source`, { method: "POST", body: JSON.stringify({ source }) });
+  },
+  /** "Existing contact": confirms a chat that has no lead, or takes its lead out of Leads (409 OTHER_LEADS as in adminCrmMoveLead). */
+  adminCrmMarkConvExisting(id: number, together = false) {
+    return request<{ leadId: number | null; leadNo: string | null }>(`/api/v1/admin/crm/inbox/conversations/${id}/existing`, { method: "POST", body: JSON.stringify({ together }) });
+  },
+  /** "Add to Leads": creates a lead for the chat, brings its removed lead back, or links the active lead that already has the number. */
+  adminCrmAddConvToLeads(id: number) {
+    return request<{ leadId: number; leadNo: string; action: "already" | "linked" | "restored" | "created" }>(`/api/v1/admin/crm/inbox/conversations/${id}/lead`, { method: "POST", body: "{}" });
   },
   /** #5 Cached AI summary of a conversation (never calls the model). */
   adminCrmAiSummary(conversationId: number) {
@@ -2292,6 +2348,24 @@ export const api = {
   },
   adminCrmSaveSourceRules(patch: Partial<CrmSourceRules>) {
     return request<{ data: CrmSourceRules }>("/api/v1/admin/crm/settings/source", { method: "PUT", body: JSON.stringify(patch) });
+  },
+  /** Existing contacts: what we already know, and the owner's imported contact list (super admin). */
+  adminCrmKnownContacts() {
+    return request<CrmKnownContactsInfo>("/api/v1/admin/crm/settings/known-contacts");
+  },
+  /** A contact file (.vcf / .csv / .txt), or pasted numbers. Only the phone numbers are saved, never the names. */
+  async adminCrmImportKnownContacts(input: File | string) {
+    const form = new FormData();
+    if (typeof input === "string") form.append("text", input);
+    else form.append("file", input);
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/api/v1/admin/crm/settings/known-contacts/import`, { method: "POST", headers: { Accept: "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: form });
+    const b = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(res.status, b?.message || "Could not import the contacts — please try again.", b?.error ?? null);
+    return b as CrmKnownImportResult;
+  },
+  adminCrmClearImportedContacts() {
+    return request<{ removed: number }>("/api/v1/admin/crm/settings/known-contacts/imported", { method: "DELETE" });
   },
 
   // ---- CRM #4: lead ↔ storefront orders ----

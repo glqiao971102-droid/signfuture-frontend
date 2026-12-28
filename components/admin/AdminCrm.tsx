@@ -37,7 +37,7 @@ const HEADERS: Record<CrmView, { title: string; sub: string }> = {
   },
   inbox: {
     title: "CRM — Inbox",
-    sub: "Conversations per lead. Replies sent through the CRM are recorded against the signed-in employee; messages from the shared WhatsApp App or a Linked Device are marked \"Sender Not Verified\".",
+    sub: "Every WhatsApp chat: new leads, and existing contacts that are kept out of Leads. Replies sent through the CRM are recorded against the signed-in employee; messages from the shared WhatsApp App or a Linked Device are marked \"Sender Not Verified\".",
   },
   tasks: {
     title: "CRM — Follow-up Tasks",
@@ -104,6 +104,9 @@ export default function AdminCrm({ view }: { view: CrmView }) {
   // null = no CRM access at all → clean no-access state instead of rendering a panel that will only 403.
   const firstAllowed: CrmView | null = canOverview ? "overview" : canInbox ? "inbox" : canSource ? "source" : canRisk ? "risk" : canDevices ? "devices" : canSaudit ? "saudit" : null;
   const effective: CrmView | null = allow[view] ? view : firstAllowed;
+  // Chats waiting for "new or existing?" show on the Inbox tab from every CRM page: some of them are new customers.
+  const [toCheck, setToCheck] = useState(0);
+  useEffect(() => { if (canInbox) api.adminCrmNotifications().then((n) => setToCheck(n.summary.toCheck ?? 0)).catch(() => {}); }, [canInbox, effective]);
   if (!effective) {
     return (
       <div className="crm-root">
@@ -147,6 +150,7 @@ export default function AdminCrm({ view }: { view: CrmView }) {
             onClick={() => router.push(`/admin/crm?view=${t.key}`)}
           >
             {t.label}
+            {t.key === "inbox" && effective !== "inbox" && toCheck > 0 && <span className="crm-badge crm-badge-amber" style={{ marginLeft: 6 }} title="Chats where someone has to say: new or existing? · 待确认">{toCheck} to check</span>}
           </button>
         ))}
       </div>
@@ -165,10 +169,11 @@ function GlobalSearch() {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (q.trim().length < 2) { setRes(null); return; }
-    const t = setTimeout(() => { api.adminCrmGlobalSearch(q).then((r) => { setRes(r); setOpen(true); }).catch(() => {}); }, 250);
-    return () => clearTimeout(t);
+    let live = true; // an answer that comes after more typing, or after a result was picked, is dropped
+    const t = setTimeout(() => { api.adminCrmGlobalSearch(q).then((r) => { if (live) { setRes(r); setOpen(true); } }).catch(() => {}); }, 250);
+    return () => { live = false; clearTimeout(t); };
   }, [q]);
-  const go = (view: string) => { setOpen(false); setQ(""); router.push(`/admin/crm?view=${view}`); };
+  const go = (view: string, chat?: string | number) => { setOpen(false); setQ(""); router.push(`/admin/crm?view=${view}${chat ? `&conversation=${chat}` : ""}`); };
   return (
     <div className="crm-gsearch">
       <input className="crm-search" style={{ width: 230 }} placeholder="🔍 Search the CRM…" value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => res && setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 180)} />
@@ -178,7 +183,7 @@ function GlobalSearch() {
             <div key={g.type}>
               <div className="crm-gsearch-grouph">{g.label}</div>
               {g.items.map((it) => (
-                <button key={`${g.type}-${it.id}`} type="button" className="crm-gsearch-item" onMouseDown={() => go(g.view)}>
+                <button key={`${g.type}-${it.id}`} type="button" className="crm-gsearch-item" onMouseDown={() => go(g.view, g.type === "chat" ? it.id : undefined)}>
                   <b>{it.title}</b><span className="crm-muted sm">{it.sub}</span>
                 </button>
               ))}

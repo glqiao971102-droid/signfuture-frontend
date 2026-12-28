@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
-import { api, ApiError, API_BASE, type CrmInboxList, type CrmThread, type CrmChatMessage, type CrmNotifications, type CrmGupshupBalance, type CrmWaReferral } from "@/lib/api";
+import { api, ApiError, API_BASE, type CrmInboxList, type CrmThread, type CrmChatMessage, type CrmKnown, type CrmNotifications, type CrmGupshupBalance, type CrmWaReferral } from "@/lib/api";
 import { canOperate } from "@/lib/adminPerms";
 import { AiSummaryCard } from "./AdminCrmAiSummary";
+import { removeAsking, removeLeadConfirm } from "./AdminCrmLeads";
 import { LostReasonModal } from "./AdminCrmLostReason";
 
 // Link-styled button (globals.css is parked → inline). Used for cross-tab deep-links.
@@ -29,6 +30,7 @@ const timeOf = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString("
 const dayOf = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-MY", { day: "numeric", month: "short" }) : "");
 // A date-only value ("YYYY-MM-DD") → "30 Dec 2026". Parse as LOCAL midnight (no 'Z') so it never shifts a day; fall back to the raw string if unparseable.
 const fmtDay = (d: string | null) => { if (!d) return "—"; const dt = new Date(`${d}T00:00`); return isNaN(dt.getTime()) ? d : dt.toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" }); };
+const isoDay = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" }) : "");
 const titleCase = (s: string | null) => (s ? s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "—");
 
 // Lead source (keys = the BE source list). Unknown = nobody has confirmed how the customer found us yet.
@@ -39,6 +41,19 @@ const SOURCE_OPTIONS: { key: string; label: string }[] = [
 ];
 const sourceKey = (s: string | null | undefined) => (!s || s === "unknown" ? "unknown" : s);
 const sourceLabel = (s: string | null | undefined) => SOURCE_OPTIONS.find((o) => o.key === sourceKey(s))?.label ?? titleCase(s ?? null);
+// New enquiry or someone we already know: the server puts only new enquiries in Leads, the other chats show here only.
+const TYPE_OPTIONS: { key: string; label: string }[] = [
+  { key: "", label: "All chats · 全部" }, { key: "leads", label: "Leads · 新客户" },
+  { key: "existing", label: "Existing contacts · 旧客户" }, { key: "check", label: "To check · 待确认" },
+];
+const TYPE_EMPTY: Record<string, string> = { leads: "No leads here.", existing: "No existing contacts here.", check: "Nothing to check." };
+/** What "Add to Leads" did — the server may find a lead for the number instead of making a new one. */
+const ADDED_TEXT: Record<string, (leadNo: string) => string> = {
+  created: (no) => `Added to Leads as ${no}.`,
+  restored: (no) => `${no} is back in Leads, with its history.`,
+  linked: (no) => `This number already has a lead (${no}) — the chat is now linked to it.`,
+  already: (no) => `Already in Leads (${no}).`,
+};
 /** Only ever link out to / load images from http(s). */
 const httpUrl = (u: string | null | undefined) => {
   if (!u) return null;
@@ -59,6 +74,29 @@ const IXS_CSS = `
 .crm-ixs-link:hover{text-decoration:underline;}
 .crm-ixs-hint{font-size:12px;color:#fcd34d;background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.35);border-radius:8px;padding:6px 9px;margin:-4px 0 8px;line-height:1.45;}
 .crm-ixs-detail{font-size:11.5px;color:var(--muted);margin:-4px 0 8px;word-break:break-word;}
+.crm-ixs-who{display:flex;align-items:center;gap:1px 6px;min-width:0;overflow:hidden;}
+.crm-ixs-who b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.crm-convo-top>b{flex:1;}
+.crm-ixs-meta{display:flex;flex-wrap:wrap;align-items:center;gap:3px 8px;margin-top:2px;font-size:10px;color:#64748b;}
+.crm-thread-who .crm-ixs-who{flex-wrap:wrap;}
+.crm-badge.crm-ixs-kchip{flex:0 0 auto;font-size:10px;padding:1px 7px;}
+.crm-ixs-types{display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
+.crm-ixs-types .crm-select{flex:1 1 130px;min-width:0;}
+.crm-chip.crm-ixs-check{border-color:rgba(251,191,36,.45);color:#fcd34d;background:rgba(251,191,36,.08);}
+.crm-chip.crm-ixs-check.is-active{background:#fbbf24;border-color:#fbbf24;color:#3b2a03;}
+.crm-ixs-known{background:var(--panel-strong);border:1px solid var(--line-soft);border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:12.5px;line-height:1.5;overflow-wrap:anywhere;}
+.crm-ixs-known.is-check{background:rgba(251,191,36,.08);border-color:rgba(251,191,36,.45);}
+.crm-ixs-known-h{font-size:13px;font-weight:800;margin-bottom:4px;}
+.crm-ixs-known.is-check .crm-ixs-known-h{color:#fcd34d;}
+.crm-ixs-known-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px;}
+.crm-ixs-ok{font-size:12px;font-weight:600;color:#6ee7b7;margin:0 0 8px;}
+.crm-btn.crm-ixs-quiet{width:100%;margin-top:10px;color:var(--muted);}
+@media(max-width:860px){.crm-inbox-wrap .crm-inbox{grid-template-columns:minmax(0,1fr);}}
+@media(max-width:600px){
+  .crm-inbox-wrap .crm-thread-head,.crm-inbox-wrap .crm-convo-top{flex-wrap:wrap;gap:4px 8px;}
+  .crm-inbox-wrap .crm-thread-who{order:1;flex:1 1 100%;}
+  .crm-inbox-wrap .crm-convo-top>b{order:-1;flex:1 1 100%;}
+}
 `;
 
 // Gupshup wallet: every WhatsApp message is billed from a prepaid USD wallet (1 credit = 1 USD).
@@ -134,6 +172,7 @@ export default function InboxPanel() {
   const [notif, setNotif] = useState<CrmNotifications | null>(null);
   const [status, setStatus] = useState("");
   const [owner, setOwner] = useState(""); // "" = All salespeople, "unassigned", or an employee id
+  const [type, setType] = useState(""); // "" = all chats, or a TYPE_OPTIONS key
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
   const [thread, setThread] = useState<CrmThread | null>(null);
@@ -144,54 +183,74 @@ export default function InboxPanel() {
   const [isLocal, setIsLocal] = useState(false);
   useEffect(() => { setIsLocal(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname)); }, []);
 
+  // Always load with the filters now on screen (an action may finish after they changed), and drop an answer older than
+  // the list already shown: a slow poll must not undo what "Add to Leads" / "Existing contact" just changed.
+  const filters = { status: status || undefined, search: search || undefined, owner: owner || undefined, type: type || undefined };
+  const filtersRef = useRef(filters);
+  useEffect(() => { filtersRef.current = filters; });
+  const listReq = useRef({ sent: 0, shown: 0 });
   const loadList = useCallback(() => {
-    api.adminCrmConversations({ status: status || undefined, search: search || undefined, owner: owner || undefined })
-      .then(setList).catch((e) => setErr(e instanceof ApiError ? e.message : "Could not load."));
-  }, [status, owner, search]);
+    const n = ++listReq.current.sent;
+    api.adminCrmConversations(filtersRef.current)
+      .then((r) => { if (n < listReq.current.shown) return; listReq.current.shown = n; setErr(null); setList(r); })
+      .catch((e) => setErr(e instanceof ApiError ? e.message : "Could not load."));
+  }, []);
   const loadNotif = useCallback(() => { api.adminCrmNotifications().then(setNotif).catch(() => {}); }, []);
-  useEffect(() => { const t = setTimeout(loadList, 150); return () => clearTimeout(t); }, [loadList]);
+  useEffect(() => { const t = setTimeout(loadList, 150); return () => clearTimeout(t); }, [loadList, status, owner, type, search]);
   useEffect(() => loadNotif(), [loadNotif]);
 
   // Guard against out-of-order thread loads: a slow fetch for a previously-clicked conversation must not
-  // overwrite the thread (or mark-as-read) for the one now open. Only the latest openThread call wins.
+  // overwrite the thread (or mark-as-read) for the one now open — openSeq moves on with every open / close.
+  // Within the open one, an answer older than what is on screen is dropped as well (threadReq): a poll that left
+  // just before "Remove from Leads" would otherwise bring the lead back for a few seconds.
   const openSeq = useRef(0);
-  const openThread = useCallback((id: number) => {
-    const seq = ++openSeq.current;
-    setSelected(id); setThread(null);
-    api.adminCrmThread(id).then((t) => {
-      if (seq !== openSeq.current) return;
-      setThread(t);
+  const threadReq = useRef({ sent: 0, shown: 0 });
+  const fetchThread = useCallback((id: number, show: (t: CrmThread) => void) => {
+    const seq = openSeq.current;
+    const n = ++threadReq.current.sent;
+    return api.adminCrmThread(id).then((t) => {
+      if (seq !== openSeq.current || n < threadReq.current.shown) return;
+      threadReq.current.shown = n;
+      show(t);
       if (t.data.unreadCount > 0) api.adminCrmMarkRead(id).then(() => { loadList(); loadNotif(); }).catch(() => {});
     }).catch(() => {});
   }, [loadList, loadNotif]);
+  const openThread = useCallback((id: number) => {
+    openSeq.current++;
+    setSelected(id); setThread(null);
+    void fetchThread(id, setThread);
+  }, [fetchThread]);
+  const closeThread = () => { openSeq.current++; setSelected(null); setThread(null); };
 
-  // Deep-link: Risk Monitor / Sales Audit push ?conversation=<id> to open a specific thread here.
-  // Runs once on mount (the panel remounts when switching into the Inbox view), then clears the param.
+  // Deep-link: Leads / Risk Monitor / Sales Audit / the CRM search push ?conversation=<id> to open a specific thread here —
+  // the search also while the Inbox is open already. The param is cleared right after.
   const router = useRouter();
   const sp = useSearchParams();
-  const deepLinked = useRef(false);
   useEffect(() => {
-    if (deepLinked.current) return;
-    deepLinked.current = true;
     const cid = Number(sp.get("conversation"));
-    if (cid) { openThread(cid); router.replace("/admin/crm?view=inbox"); }
+    if (cid) { setMobileCtx(false); openThread(cid); router.replace("/admin/crm?view=inbox"); }
   }, [sp, openThread, router]);
 
   // Quietly refresh the open thread in place (no "Loading…" flash, no scroll jump):
-  // only swap state when a new message actually arrived, and mark-as-read if the
-  // customer messaged while we're looking at it.
+  // only swap state when a new message actually arrived or the chat's lead / label changed on
+  // the server, and mark-as-read if the customer messaged while we're looking at it.
   const selectedRef = useRef<number | null>(null);
   useEffect(() => { selectedRef.current = selected; }, [selected]);
-  const pollThread = useCallback((id: number) => {
-    api.adminCrmThread(id).then((t) => {
-      setThread((prev) => {
-        if (prev && prev.data.id === t.data.id && prev.messages.length === t.messages.length &&
-            prev.messages[prev.messages.length - 1]?.id === t.messages[t.messages.length - 1]?.id) return prev;
-        return t;
-      });
-      if (t.data.unreadCount > 0) api.adminCrmMarkRead(id).then(() => { loadList(); loadNotif(); }).catch(() => {});
-    }).catch(() => {});
-  }, [loadList, loadNotif]);
+  const pollThread = useCallback((id: number) => fetchThread(id, (t) => {
+    setThread((prev) => {
+      if (!prev || prev.data.id !== t.data.id || prev.messages.length !== t.messages.length ||
+          prev.messages[prev.messages.length - 1]?.id !== t.messages[t.messages.length - 1]?.id) return t;
+      // No new message: keep the ones on screen. Every answer signs new media links, so swapping them in would
+      // reload each photo and stop a voice note that is playing.
+      return detailsKey(prev) === detailsKey(t) ? prev : { ...t, messages: prev.messages };
+    });
+  }), [fetchThread]);
+  // After a change made in the details panel (in / out of Leads, a task, the chat's status): refresh the list and the open
+  // chat in place, so a half-typed task survives. (Another conversation opened meanwhile → only the list.)
+  const reread = useCallback(async (id: number) => {
+    loadList();
+    if (selectedRef.current === id) await pollThread(id);
+  }, [loadList, pollThread]);
 
   // The live heartbeat: every POLL_MS, refresh the list + unread counts + the open
   // thread, unless the browser tab is hidden (don't poll a backgrounded tab).
@@ -208,14 +267,22 @@ export default function InboxPanel() {
 
   const seed = async () => { setSeeding(true); try { await api.adminCrmSeedInbox(); loadList(); loadNotif(); } catch { /* ignore */ } finally { setSeeding(false); } };
 
-  if (err) return <div className="crm-err">{err}</div>;
+  // Once the Inbox is up, a poll that fails only shows its error on top: the open chat and a half-typed task stay.
+  if (err && !list) return <div className="crm-err">{err}</div>;
   if (!list) return <p className="crm-muted">Loading…</p>;
 
   const s = list.summary;
+  const filtered = Boolean(status || owner || search);
+  // The count covers every chat, so the chip clears the other filters: the list then shows exactly that many.
+  const toggleCheck = () => {
+    if (type === "check") { setType(""); return; }
+    setType("check"); setStatus(""); setOwner(""); setSearch("");
+  };
 
   return (
     <div className="crm-inbox-wrap">
       <style>{IXS_CSS}</style>
+      {err && <div className="crm-err" style={{ margin: 0 }}>{err}</div>}
       <GupshupBalanceChip />
       {notif && (notif.summary.unreadConversations > 0 || notif.summary.overdueTasks > 0 || notif.summary.dueToday > 0) && (
         <div className="crm-inbox-notif">
@@ -235,6 +302,24 @@ export default function InboxPanel() {
                 <button key={st || "all"} type="button" className={`crm-chip${status === st ? " is-active" : ""}`} onClick={() => setStatus(st)}>{st ? titleCase(st) : `All ${s.total}`}</button>
               ))}
             </div>
+            {/* Missing count = a server that can't tell new from existing yet → no filter that would do nothing. */}
+            {s.toCheck != null && (
+              <div className="crm-ixs-types">
+                <select className="crm-select" value={type} onChange={(e) => setType(e.target.value)} title="新客户 / 旧客户 · New enquiries or existing contacts">
+                  {TYPE_OPTIONS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+                </select>
+                {(s.toCheck > 0 || type === "check") && (
+                  <button
+                    type="button"
+                    className={`crm-chip crm-ixs-check${type === "check" ? " is-active" : ""}`}
+                    onClick={toggleCheck}
+                    title={type === "check" ? "Show all chats again" : "Chats that are not in Leads because we may already know the number — someone has to say: new or existing?"}
+                  >
+                    ⚠ {s.toCheck} to check · 待确认{type === "check" ? " ✕" : ""}
+                  </button>
+                )}
+              </div>
+            )}
             <select
               className="crm-select"
               style={{ width: "100%", marginTop: 6 }}
@@ -255,14 +340,17 @@ export default function InboxPanel() {
           </div>
           <div className="crm-inbox-convos">
             {list.data.length === 0 ? (
-              <div className="crm-draw-empty">No conversations yet.{isLocal && <><br /><button type="button" className="crm-btn ghost sm" style={{ marginTop: 10 }} onClick={seed} disabled={seeding}>{seeding ? "Seeding…" : "Seed Demo Conversations"}</button></>}</div>
+              <div className="crm-draw-empty">{filtered ? "No chats match the search / filters above." : TYPE_EMPTY[type] ?? "No conversations yet."}{isLocal && !type && !filtered && <><br /><button type="button" className="crm-btn ghost sm" style={{ marginTop: 10 }} onClick={seed} disabled={seeding}>{seeding ? "Seeding…" : "Seed Demo Conversations"}</button></>}</div>
             ) : list.data.map((c) => (
               <button key={c.id} type="button" className={`crm-convo${selected === c.id ? " is-active" : ""}`} onClick={() => openThread(c.id)}>
                 <span className="crm-avatar">{initials(c.customerName)}</span>
                 <span className="crm-convo-main">
                   <span className="crm-convo-top">{c.leadStatus && <span className="crm-dot" style={{ background: STATUS_DOT[c.leadStatus] ?? "#64748b", marginRight: 5 }} title={c.leadStatus} />}<b>{c.customerName}</b><span className="crm-convo-time">{c.lastMessageAt ? dayOf(c.lastMessageAt) : ""}</span></span>
                   <span className="crm-convo-prev">{c.lastMessageDirection === "outbound" ? "↩ " : ""}{c.lastMessagePreview || "No messages"}</span>
-                  <span style={{ fontSize: 10, color: c.ownerName ? "#60a5fa" : "#64748b", marginTop: 2 }}>👤 {c.ownerName || "未分配 Unassigned"}</span>
+                  <span className="crm-ixs-meta">
+                    {(c.ownerName || !c.known) && <span style={c.ownerName ? { color: "#60a5fa" } : undefined}>👤 {c.ownerName || "未分配 Unassigned"}</span>}
+                    <KnownChip known={c.known} />
+                  </span>
                 </span>
                 {c.unreadCount > 0 && <span className="crm-unread">{c.unreadCount}</span>}
               </button>
@@ -277,17 +365,26 @@ export default function InboxPanel() {
           ) : !thread ? (
             <p className="crm-muted" style={{ padding: 16 }}>Loading…</p>
           ) : (
-            <ThreadView thread={thread} onBack={() => { setSelected(null); setThread(null); }} onDetails={() => setMobileCtx(true)} onRefresh={() => openThread(selected)} loadNotif={loadNotif} />
+            <ThreadView thread={thread} onBack={closeThread} onDetails={() => setMobileCtx(true)} onRefresh={() => openThread(selected)} loadNotif={loadNotif} />
           )}
         </div>
 
         {/* CONTEXT */}
         <div className="crm-inbox-ctx">
-          {thread && <ContextPanel thread={thread} onBack={() => setMobileCtx(false)} onRefresh={() => openThread(selected!)} loadNotif={loadNotif} loadList={loadList} />}
+          {thread && <ContextPanel thread={thread} onBack={() => setMobileCtx(false)} reread={() => reread(thread.data.id)} loadNotif={loadNotif} loadList={loadList} />}
         </div>
       </div>
     </div>
   );
+}
+
+/** What can change on the server without a new message: the chat's status, its lead (added, removed, edited), its label and its tasks. */
+const detailsKey = (t: CrmThread) => JSON.stringify([t.data.status, t.lead, t.data.known ?? null, t.removedLead ?? null, t.tasks]);
+
+/** Shown when the chat is not in Leads because we (may) already know the number. */
+function KnownChip({ known }: { known?: CrmKnown | null }) {
+  if (!known) return null;
+  return <span className={`crm-badge crm-badge-${known.needsCheck ? "amber" : "muted"} crm-ixs-kchip`} title={[known.label, known.detail].filter(Boolean).join(" — ")}>{known.needsCheck ? "To check" : "Existing"}</span>;
 }
 
 function ThreadView({ thread, onBack, onDetails, onRefresh, loadNotif }: { thread: CrmThread; onBack: () => void; onDetails: () => void; onRefresh: () => void; loadNotif: () => void }) {
@@ -318,7 +415,7 @@ function ThreadView({ thread, onBack, onDetails, onRefresh, loadNotif }: { threa
         <button type="button" className="crm-inbox-back crm-btn ghost sm" onClick={onBack}>←</button>
         <span className="crm-avatar">{initials(c.customerName)}</span>
         <div className="crm-thread-who">
-          <b>{c.customerName}</b>
+          {c.known ? <span className="crm-ixs-who"><b>{c.customerName}</b><KnownChip known={c.known} /></span> : <b>{c.customerName}</b>}
           <span className="crm-muted sm">{c.customerPhone || "No phone"}{thread.number ? ` · ${thread.number.phoneNumber}` : ""}</span>
         </div>
         {isLocal && <button type="button" className="crm-btn ghost sm" onClick={simulate} title="Demo: simulate an incoming customer message">⤵ Simulate incoming</button>}
@@ -454,7 +551,7 @@ function ReferralCard({ r }: { r: CrmWaReferral }) {
   );
 }
 
-function ContextPanel({ thread, onBack, onRefresh, loadNotif, loadList }: { thread: CrmThread; onBack: () => void; onRefresh: () => void; loadNotif: () => void; loadList: () => void }) {
+function ContextPanel({ thread, onBack, reread, loadNotif, loadList }: { thread: CrmThread; onBack: () => void; reread: () => Promise<void>; loadNotif: () => void; loadList: () => void }) {
   const router = useRouter();
   // Only link to the Leads panel when this viewer can actually open it (matches AdminCrm's allow.leads),
   // else show the lead no. as plain text so there's no dead link for partial-grant admins.
@@ -477,21 +574,43 @@ function ContextPanel({ thread, onBack, onRefresh, loadNotif, loadList }: { thre
   const [savingSource, setSavingSource] = useState(false);
   // The panel is reused across conversations: a save that resolves after switching threads must not paint the new one.
   const convIdRef = useRef(c.id);
+  // In / out of Leads. Both fields are missing on a server without the feature → none of it shows.
+  const known = c.known ?? null;
+  const canMove = c.known !== undefined || thread.removedLead !== undefined;
+  const [moving, setMoving] = useState<"add" | "existing" | null>(null);
+  const [moveErr, setMoveErr] = useState<string | null>(null);
+  const [added, setAdded] = useState<{ leadId: number; text: string } | null>(null);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
-  useEffect(() => {
-    convIdRef.current = thread.data.id;
-    setConvStatus(thread.data.status); setLeadStatus(thread.lead?.status ?? "");
-    setLeadSource(sourceKey(thread.lead?.source)); setSrcDetail(thread.lead?.sourceDetail ?? null); setSrcUrl(httpUrl(thread.lead?.sourceUrl));
-  }, [thread]);
+  // The chat can gain, lose or change its lead while it is open. Each copy follows its own value on the server, so a
+  // poll never undoes another choice that is still being saved; layout effects, so the previous lead's status or
+  // source is never painted on the new one.
+  useLayoutEffect(() => { convIdRef.current = c.id; setConvStatus(c.status); }, [c.id, c.status]);
+  useLayoutEffect(() => { setLeadStatus(lead?.status ?? ""); }, [c.id, lead?.id, lead?.status]);
+  useLayoutEffect(() => {
+    setLeadSource(sourceKey(lead?.source)); setSrcDetail(lead?.sourceDetail ?? null); setSrcUrl(httpUrl(lead?.sourceUrl));
+  }, [c.id, lead?.id, lead?.source, lead?.sourceDetail, lead?.sourceUrl]);
+  useLayoutEffect(() => { setAskLost(false); setMoveErr(null); }, [c.id, lead?.id]);
 
-  const changeConvStatus = async (v: string) => { setConvStatus(v); try { await api.adminCrmUpdateConversation(c.id, { status: v }); loadList(); } catch { /* ignore */ } };
+  const changeConvStatus = async (v: string) => {
+    const prev = convStatus;
+    setConvStatus(v);
+    try { await api.adminCrmUpdateConversation(c.id, { status: v }); void reread(); }
+    catch (e) {
+      if (convIdRef.current === c.id) setConvStatus(prev);
+      alert(e instanceof ApiError ? e.message : "Could not change the conversation status.");
+    }
+  };
+  /** 404 = a colleague took the lead out of Leads meanwhile → show the chat as it is now. */
+  const leadGone = (e: unknown) => { if (e instanceof ApiError && e.status === 404) void reread(); };
   // #6 Moving the lead to Lost asks WHY first (same reasons as the Leads panel); other statuses save at once.
   const changeLeadStatus = async (v: string, lost?: { reason: string; note: string }) => {
     if (v === "lost" && !lost) { setAskLost(true); return; }
     const prevStatus = leadStatus;
     setLeadStatus(v);
     try { await api.adminCrmSetConvLeadStatus(c.id, v, lost ? { lostReason: lost.reason, lostNote: lost.note || null } : undefined); loadList(); }
-    catch (e) { setLeadStatus(prevStatus); alert(e instanceof ApiError ? e.message : "Could not change the lead status."); }
+    catch (e) { setLeadStatus(prevStatus); alert(e instanceof ApiError ? e.message : "Could not change the lead status."); leadGone(e); }
   };
   const changeLeadSource = async (v: string) => {
     const convId = c.id;
@@ -505,18 +624,36 @@ function ContextPanel({ thread, onBack, onRefresh, loadNotif, loadList }: { thre
       if (convIdRef.current !== convId) return;
       setLeadSource(prev.source); setSrcDetail(prev.detail); setSrcUrl(prev.url);
       alert(e instanceof ApiError ? e.message : "Could not change the lead source.");
+      leadGone(e);
     } finally { setSavingSource(false); }
+  };
+  const move = async (what: "add" | "existing") => {
+    if (moving) return;
+    if (what === "existing" && lead && !confirm(removeLeadConfirm(c.customerName, leadStatus === "won"))) return;
+    setMoving(what); setMoveErr(null); setAdded(null);
+    try {
+      if (what === "add") {
+        const r = await api.adminCrmAddConvToLeads(c.id);
+        setAdded({ leadId: r.leadId, text: (ADDED_TEXT[r.action] ?? ADDED_TEXT.created)(r.leadNo) });
+      } else await removeAsking((together) => api.adminCrmMarkConvExisting(c.id, together));
+      await reread(); // still busy until the panel shows the result
+    } catch (e) {
+      const msg = e instanceof ApiError ? e.message : what === "add" ? "Could not add this chat to Leads." : "Could not mark this as an existing contact.";
+      // Another chat was opened meanwhile → this panel is gone, but the person still has to know it did not work.
+      if (alive.current) setMoveErr(msg); else alert(`${c.customerName}: ${msg}`);
+    } finally { setMoving(null); }
   };
   const srcIsPost = /^(facebook|instagram) post\b/i.test(srcDetail || "");
   const addTask = async () => {
     if (!taskTitle.trim() || busy) return;
     setBusy(true);
     try {
-      await api.adminCrmCreateTask({ title: taskTitle, dueDate: taskDue || null, leadId: lead?.id ?? null, conversationId: c.id, assignedEmployeeId: c.assignedEmployeeId, assignedEmployeeName: c.assignedEmployeeName });
-      setTaskTitle(""); setTaskDue(""); onRefresh(); loadNotif();
-    } catch { /* ignore */ } finally { setBusy(false); }
+      // A lead that is out of Leads keeps its follow-ups: they are there when it is put back.
+      await api.adminCrmCreateTask({ title: taskTitle, dueDate: taskDue || null, leadId: lead?.id ?? thread.removedLead?.id ?? null, conversationId: c.id, assignedEmployeeId: c.assignedEmployeeId, assignedEmployeeName: c.assignedEmployeeName });
+      setTaskTitle(""); setTaskDue(""); void reread(); loadNotif();
+    } catch (e) { alert(e instanceof ApiError ? e.message : "Could not save the task."); } finally { setBusy(false); }
   };
-  const toggleTask = async (id: number, done: boolean) => { try { await api.adminCrmUpdateTask(id, { status: done ? "done" : "open" }); onRefresh(); loadNotif(); } catch { /* ignore */ } };
+  const toggleTask = async (id: number, done: boolean) => { try { await api.adminCrmUpdateTask(id, { status: done ? "done" : "open" }); void reread(); loadNotif(); } catch (e) { alert(e instanceof ApiError ? e.message : "Could not save the task."); } };
 
   return (
     <div className="crm-ctx">
@@ -539,6 +676,7 @@ function ContextPanel({ thread, onBack, onRefresh, loadNotif, loadList }: { thre
       {lead && (
         <>
           <div className="crm-sec-title">Lead · {canLeads ? <button type="button" style={LINK_BTN} title="Open full lead" onClick={() => router.push(`/admin/crm?view=leads&lead=${lead.id}`)}>{lead.leadNo}</button> : lead.leadNo}</div>
+          {added?.leadId === lead.id && <div className="crm-ixs-ok">✓ {added.text}</div>}
           <label className="crm-field"><span>Lead Status</span>
             <select value={leadStatus} disabled={!canInboxEdit} title={canInboxEdit ? undefined : "View-only access"} onChange={(e) => changeLeadStatus(e.target.value)}>
               {LEAD_STATUS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
@@ -564,7 +702,40 @@ function ContextPanel({ thread, onBack, onRefresh, loadNotif, loadList }: { thre
           <div className="crm-ctx-kv"><span>Owner</span><b>{lead.currentOwnerName || "—"}</b></div>
           <div className="crm-ctx-kv"><span>Est. Value</span><b>{rm(lead.estValue)}</b></div>
           {lead.nextFollowupAt && <div className="crm-ctx-kv"><span>Next Follow-up</span><b>{fmtDay(lead.nextFollowupAt)}</b></div>}
+          {canMove && canInboxEdit && (
+            <button type="button" className="crm-btn ghost sm crm-ixs-quiet" onClick={() => move("existing")} disabled={moving !== null} title="Not a new enquiry? Take this person out of Leads — the chat stays here">
+              {moving === "existing" ? "Removing…" : "Existing contact? Remove from Leads"}
+            </button>
+          )}
+          {moveErr && <div className="crm-err">{moveErr}</div>}
         </>
+      )}
+
+      {!lead && canMove && (
+        <div className={`crm-ixs-known${known?.needsCheck ? " is-check" : ""}`}>
+          <div className="crm-ixs-known-h">{!known ? "Not in Leads" : known.needsCheck ? "New or existing? Please check · 待确认" : "Existing contact · 旧客户 — not in Leads"}</div>
+          {known && (
+            <>
+              <div><b>{known.label}</b>{known.detail ? ` · ${known.detail}` : ""}</div>
+              <div className="crm-muted sm">
+                {known.at && `${known.reason === "marked" ? "Marked" : "Kept out of Leads"} on ${isoDay(known.at)}. `}
+                {known.needsCheck && "Is this a new enquiry, or someone you already know?"}
+              </div>
+            </>
+          )}
+          {thread.removedLead && (
+            <div className="crm-muted sm">
+              Was lead {canLeads ? <button type="button" style={LINK_BTN} title="Open the removed lead" onClick={() => router.push(`/admin/crm?view=leads&lead=${thread.removedLead!.id}`)}>{thread.removedLead.leadNo}</button> : thread.removedLead.leadNo}{canInboxEdit ? " — adding brings it back with its history." : "."}
+            </div>
+          )}
+          {canInboxEdit && (
+            <div className="crm-ixs-known-btns">
+              <button type="button" className={`crm-btn ${known?.needsCheck ? "primary" : "ghost"} sm`} onClick={() => move("add")} disabled={moving !== null}>{moving === "add" ? "Adding…" : "＋ Add to Leads"}</button>
+              {known?.needsCheck && <button type="button" className="crm-btn ghost sm" onClick={() => move("existing")} disabled={moving !== null}>{moving === "existing" ? "Saving…" : "✓ Existing contact"}</button>}
+            </div>
+          )}
+          {moveErr && <div className="crm-err">{moveErr}</div>}
+        </div>
       )}
 
       {thread.jobs.length > 0 && (

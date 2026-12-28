@@ -7,7 +7,7 @@ import { api, ApiError, type CrmTaskList, type CrmEmployee } from "@/lib/api";
 
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const STATUS_BADGE: Record<string, string> = { open: "cyan", done: "green", cancelled: "muted" };
-// Link-styled button (globals.css parked → inline). Deep-links to the Leads tab.
+// Link-styled button (globals.css parked → inline). Deep-links to the Leads tab, or to the chat of someone who has no lead.
 const LINK_BTN: React.CSSProperties = { background: "none", border: "none", padding: 0, margin: 0, font: "inherit", color: "#38bdf8", cursor: "pointer", textDecoration: "underline" };
 
 export default function TasksPanel() {
@@ -31,7 +31,7 @@ export default function TasksPanel() {
   if (!data) return <p className="crm-muted">Loading…</p>;
 
   const td = todayStr();
-  const set = async (id: number, s: string) => { try { await api.adminCrmUpdateTask(id, { status: s }); load(); } catch { /* ignore */ } };
+  const set = async (id: number, s: string) => { try { await api.adminCrmUpdateTask(id, { status: s }); load(); } catch (e) { alert(e instanceof ApiError ? e.message : "Could not save the task."); } };
 
   return (
     <div>
@@ -61,7 +61,7 @@ export default function TasksPanel() {
                 <tr key={t.id}>
                   <td><input type="checkbox" checked={t.status === "done"} onChange={(e) => set(t.id, e.target.checked ? "done" : "open")} /></td>
                   <td className={t.status === "done" ? "crm-muted" : ""} style={t.status === "done" ? { textDecoration: "line-through" } : {}}>{t.title}{t.notes && <div className="crm-muted sm">{t.notes}</div>}</td>
-                  <td>{t.customerName || t.leadNo ? (<div>{t.customerName && (canLeads && t.leadId != null ? <button type="button" style={LINK_BTN} title="Open full lead" onClick={() => router.push(`/admin/crm?view=leads&lead=${t.leadId}`)}>{t.customerName}</button> : <span>{t.customerName}</span>)}{t.leadNo && <div className="crm-muted sm">{t.leadNo}</div>}</div>) : <span className="crm-muted sm">—</span>}</td>
+                  <td>{t.customerName || t.leadNo ? (<div>{t.customerName && (canLeads && t.leadId != null ? <button type="button" style={LINK_BTN} title="Open full lead" onClick={() => router.push(`/admin/crm?view=leads&lead=${t.leadId}`)}>{t.customerName}</button> : t.leadId == null && t.conversationId != null ? <button type="button" style={LINK_BTN} title="Open the chat" onClick={() => router.push(`/admin/crm?view=inbox&conversation=${t.conversationId}`)}>{t.customerName}</button> : <span>{t.customerName}</span>)}{t.leadNo && <div className="crm-muted sm">{t.leadNo}</div>}</div>) : <span className="crm-muted sm">—</span>}</td>
                   <td className={overdue ? "" : "crm-muted"} style={overdue ? { color: "#fda4af", fontWeight: 700 } : {}}>{t.dueDate || "—"}{overdue ? " ⚠" : ""}</td>
                   <td>{t.assignedEmployeeName || <span className="crm-muted sm">—</span>}</td>
                   <td><span className={`crm-badge crm-badge-${STATUS_BADGE[t.status] ?? "muted"}`}>{t.status[0].toUpperCase() + t.status.slice(1)}</span></td>
