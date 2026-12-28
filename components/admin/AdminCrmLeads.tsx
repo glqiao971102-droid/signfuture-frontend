@@ -18,6 +18,23 @@ const rm = (v: number | null | undefined) => (v == null ? "—" : `RM ${(Number(
 const fmtDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-MY", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 // A date-only value ("YYYY-MM-DD") → "30 Dec 2026". Parse as LOCAL midnight (no 'Z') so it never shifts a day; fall back to the raw string if unparseable.
 const fmtDay = (d: string | null) => { if (!d) return "—"; const dt = new Date(`${d}T00:00`); return isNaN(dt.getTime()) ? d : dt.toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" }); };
+// When a lead came in (createdAt; for a WhatsApp lead that is the time of the first message).
+// Made once, not per row: building a formatter is slow, and every letter typed in the search box redraws the whole list.
+const DAY = new Intl.DateTimeFormat("en-MY", { day: "numeric", month: "short", year: "numeric" });
+const DAY_NO_YEAR = new Intl.DateTimeFormat("en-MY", { day: "numeric", month: "short" });
+const TIME = new Intl.DateTimeFormat("en-MY", { hour: "2-digit", minute: "2-digit" });
+/** In the list: "28 Dec 2026", and under it "04:09 pm". */
+function CameIn({ iso }: { iso: string | null | undefined }) {
+  const d = new Date(iso ?? NaN);
+  return isNaN(d.getTime()) ? <>—</> : <>{DAY.format(d)}<div className="crm-muted sm">{TIME.format(d)}</div></>;
+}
+/** On a board card: "28 Dec" (with the year when it is not this year); the full date and time on hover. */
+function CameInShort({ iso }: { iso: string | null | undefined }) {
+  const d = new Date(iso ?? NaN);
+  if (isNaN(d.getTime())) return null;
+  const day = (d.getFullYear() === new Date().getFullYear() ? DAY_NO_YEAR : DAY).format(d);
+  return <span className="crm-muted" style={{ fontSize: 10.5, whiteSpace: "nowrap" }} title={`Came in ${DAY.format(d)}, ${TIME.format(d)}`}>{day}</span>;
+}
 const titleCase = (s: string | null) => (s ? s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "—");
 const initials = (s: string) => (s || "?").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
 
@@ -74,6 +91,16 @@ const LS_CSS = `
 .crm-ls-out{scroll-margin:74px 0 16px;}
 .crm-ls-out .crm-btn{margin-top:8px;}
 .crm-ls-out .crm-err{margin-top:8px;}
+.crm-ls-nw{white-space:nowrap;}
+@media(max-width:1535px){
+.crm-table.crm-ls-tbl th,.crm-table.crm-ls-tbl td{padding-left:7px;padding-right:7px;}
+.crm-ls-tbl .crm-ls-nw{white-space:normal;}
+.crm-ls-tbl .crm-ls-detail{max-width:140px;}
+}
+@media(max-width:1365px){
+.crm-table.crm-ls-tbl th,.crm-table.crm-ls-tbl td{padding-left:5px;padding-right:5px;}
+.crm-ls-tbl .crm-avatar{display:none;}
+}
 .crm-ls-jump{background:none;border:none;padding:0;font:inherit;font-weight:700;color:inherit;text-decoration:underline;cursor:pointer;}
 `;
 
@@ -303,20 +330,21 @@ export default function LeadsPanel() {
           <KanbanBoard rows={rows ?? []} statuses={opt.statuses} selected={selected} onSelect={openDetail} onMove={moveLead} canMove={canEditLeads} />
         ) : (
           <div className="crm-table-wrap">
-            <table className="crm-table">
+            <table className="crm-table crm-ls-tbl">
               <thead>
-                <tr><th>Lead No.</th><th>Customer</th><th>Owner</th><th>Source</th><th>Status</th><th>Est. Value</th></tr>
+                <tr><th>Lead No.</th><th>Customer</th><th title="When this lead came in">Date</th><th>Owner</th><th>Source</th><th>Status</th><th>Est. Value</th></tr>
               </thead>
               <tbody>
                 {!rows ? (
-                  <tr><td colSpan={6} className="crm-muted" style={{ padding: 16 }}>Loading…</td></tr>
+                  <tr><td colSpan={7} className="crm-muted" style={{ padding: 16 }}>Loading…</td></tr>
                 ) : rows.length === 0 ? (
-                  <tr><td colSpan={6} className="crm-muted" style={{ padding: 16 }}>{removed ? "No existing contacts match." : noLeads}</td></tr>
+                  <tr><td colSpan={7} className="crm-muted" style={{ padding: 16 }}>{removed ? "No existing contacts match." : noLeads}</td></tr>
                 ) : (
                   rows.map((l) => (
                     <tr key={l.id} className={`crm-row${selected === l.id ? " is-active" : ""}`} onClick={() => openDetail(l.id)}>
-                      <td className="crm-mono">{l.leadNo}</td>
+                      <td className="crm-mono crm-ls-nw">{l.leadNo}</td>
                       <td>{l.customerName}{l.customerPhone && <div className="crm-muted sm">{l.customerPhone}</div>}</td>
+                      <td style={{ whiteSpace: "nowrap" }}><CameIn iso={l.createdAt} /></td>
                       <td><span className="crm-pill"><span className="crm-avatar" style={{ width: 24, height: 24, fontSize: 9 }}>{initials(l.currentOwnerName || "?")}</span>{l.currentOwnerName || "—"}</span></td>
                       <td className="sm">
                         {isUnknownSource(l.source) && removed ? (
@@ -329,7 +357,7 @@ export default function LeadsPanel() {
                         {l.sourceDetail && <div className="crm-muted crm-ls-detail" title={l.sourceDetail}>{l.sourceDetail}</div>}
                       </td>
                       <td><Badge status={l.status} label={titleCase(l.status)} /></td>
-                      <td className="crm-mono">{rm(l.estValue)}</td>
+                      <td className="crm-mono crm-ls-nw">{rm(l.estValue)}</td>
                     </tr>
                   ))
                 )}
@@ -830,7 +858,10 @@ function KanbanBoard({ rows, statuses, selected, onSelect, onMove, canMove }: { 
                   onDragEnd={() => setOver(null)}
                   onClick={() => onSelect(c.id)}
                 >
-                  <div className="crm-kan-cust">{c.customerName}</div>
+                  <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
+                    <div className="crm-kan-cust" style={{ flex: 1, minWidth: 0 }}>{c.customerName}</div>
+                    <CameInShort iso={c.createdAt} />
+                  </div>
                   <div className="crm-kan-meta">{c.leadNo}{isUnknownSource(c.source) ? <span className="crm-ls-unk" title="Source unknown — ask the customer"> · ⚠ Unknown</span> : ` · ${sourceLabel(c.source)}`}</div>
                   <div className="crm-kan-foot">
                     <span className="crm-pill"><span className="crm-avatar" style={{ width: 20, height: 20, fontSize: 8 }}>{initials(c.currentOwnerName || "?")}</span></span>
