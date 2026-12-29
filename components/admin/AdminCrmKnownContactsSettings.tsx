@@ -167,10 +167,15 @@ export function KnownContactsSection() {
       <div className="crm-kcs-h"><b>We know a number when it…</b><span className="crm-muted sm">numbers</span></div>
       <ul className="crm-kcs-rules">{SURE.map(rule)}</ul>
       <div className="crm-kcs-h"><b>Not sure → the Inbox asks “To check”</b></div>
-      <ul className="crm-kcs-rules">{UNSURE.map(rule)}</ul>
+      <ul className="crm-kcs-rules">
+        {UNSURE.map(rule)}
+        <li><span>None of these, and the first messages carry on with something (“is my order ready?”, “deposit paid”) or don’t say what they want (“Hi”, a photo, a voice note, a file)</span></li>
+      </ul>
       <p className="crm-muted sm crm-kcs-p">
         A reply to a message from before this CRM, or an OMS job with that number, also counts as known. A “not sure” number that
-        comes from a Facebook or Google ad does become a lead. Nobody is ever taken out of Leads automatically, and no message is ever sent.
+        comes from a Facebook or Google ad does become a lead, and so does someone who only said “Hi”, if they ask for something new within a
+        week. The words can be misread, so do look at the chats “To check”. Nobody is ever taken out of Leads automatically, and no
+        message is ever sent.
       </p>
 
       <div className="crm-kcs-imp">
@@ -180,7 +185,7 @@ export function KnownContactsSection() {
           WhatsApp and upload the file here. A customer list saved as CSV works too. Only the numbers are saved, not the names.
         </p>
         <p className="crm-muted sm crm-kcs-p">
-          People who wrote to you but were never saved as a contact are not in that file: their next message still makes a lead.
+          People who wrote to you but were never saved as a contact are not in that file: if their next message asks for a price, it still makes a lead.
           Press “Existing contact — remove from Leads” once and they stay out.
         </p>
         <ul className="crm-kcs-how">

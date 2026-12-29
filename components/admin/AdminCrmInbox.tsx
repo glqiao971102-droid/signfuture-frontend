@@ -313,7 +313,7 @@ export default function InboxPanel() {
                     type="button"
                     className={`crm-chip crm-ixs-check${type === "check" ? " is-active" : ""}`}
                     onClick={toggleCheck}
-                    title={type === "check" ? "Show all chats again" : "Chats that are not in Leads because we may already know the number — someone has to say: new or existing?"}
+                    title={type === "check" ? "Show all chats again" : "Not in Leads yet: we may already know these people, or they haven't said what they want. New or existing?"}
                   >
                     ⚠ {s.toCheck} to check · 待确认{type === "check" ? " ✕" : ""}
                   </button>
@@ -713,13 +713,16 @@ function ContextPanel({ thread, onBack, reread, loadNotif, loadList }: { thread:
 
       {!lead && canMove && (
         <div className={`crm-ixs-known${known?.needsCheck ? " is-check" : ""}`}>
-          <div className="crm-ixs-known-h">{!known ? "Not in Leads" : known.needsCheck ? "New or existing? Please check · 待确认" : "Existing contact · 旧客户 — not in Leads"}</div>
+          <div className="crm-ixs-known-h">{!known ? "Not in Leads" : known.needsCheck && c.status === "closed" ? "Not in Leads · chat closed" : known.needsCheck ? "New or existing? Please check · 待确认" : "Existing contact · 旧客户 — not in Leads"}</div>
           {known && (
             <>
               <div><b>{known.label}</b>{known.detail ? ` · ${known.detail}` : ""}</div>
               <div className="crm-muted sm">
                 {known.at && `${known.reason === "marked" ? "Marked" : "Kept out of Leads"} on ${isoDay(known.at)}. `}
-                {known.needsCheck && "Is this a new enquiry, or someone you already know?"}
+                {known.needsCheck && (known.reason === "unclear"
+                  ? "If one of their first 5 messages asks for something new within a week, this chat moves to Leads by itself. "
+                  : "Is this a new enquiry, or someone you already know? ")}
+                {known.needsCheck && c.status !== "closed" && "Not a customer? Set the conversation to Closed."}
               </div>
             </>
           )}

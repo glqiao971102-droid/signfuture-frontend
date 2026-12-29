@@ -37,7 +37,7 @@ const HEADERS: Record<CrmView, { title: string; sub: string }> = {
   },
   inbox: {
     title: "CRM — Inbox",
-    sub: "Every WhatsApp chat: new leads, and existing contacts that are kept out of Leads. Replies sent through the CRM are recorded against the signed-in employee; messages from the shared WhatsApp App or a Linked Device are marked \"Sender Not Verified\".",
+    sub: "Every WhatsApp chat: new leads, existing contacts that are kept out of Leads, and chats where we can't tell yet (To check). Replies sent through the CRM are recorded against the signed-in employee; messages from the shared WhatsApp App or a Linked Device are marked \"Sender Not Verified\".",
   },
   tasks: {
     title: "CRM — Follow-up Tasks",

@@ -249,7 +249,7 @@ export default function LeadsPanel() {
   const rows = removed === listRemoved ? list.data : null; // null while switching between the two lists
   const noLeads = removedCount > 0 && !source // that number ignores the source filter
     ? `No leads match, but ${removedCount} existing contact${removedCount === 1 ? " does" : "s do"} — tap “Existing contacts” above.`
-    : search ? "No leads match. If this person wrote before, look for the chat in the Inbox first: existing contacts are kept out of Leads."
+    : search ? "No leads match. If this person wrote before, look for the chat in the Inbox first: existing contacts, and people who haven't said what they want yet, are only there."
     : "No leads here.";
   // The chip's number ignores the source filter, so that one is cleared: the list then shows exactly that many people.
   const toggleRemoved = () => { setSource(""); setRemoved(!removed); };
