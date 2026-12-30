@@ -5,9 +5,10 @@ import { useRouter } from "next/navigation";
 import { api, ApiError, type CrmCustomerList, type CrmCustomerDetail } from "@/lib/api";
 
 const STATUS_BADGE: Record<string, string> = { new: "cyan", contacted: "blue", quoted: "amber", negotiating: "violet", won: "green", lost: "red", on_hold: "muted" };
-const SRC_COLOR: Record<string, string> = { facebook: "#1877f2", google: "#ea4335", whatsapp: "#25d366", referral: "#a855f7", walk_in: "#f59e0b", web: "#38bdf8", unknown: "#64748b" };
+const SRC_COLOR: Record<string, string> = { facebook: "#1877f2", google: "#ea4335", xiaohongshu: "#ec4899", whatsapp: "#25d366", referral: "#a855f7", walk_in: "#f59e0b", web: "#38bdf8", unknown: "#64748b" };
 const rm = (v: number | null | undefined) => `RM ${(Number(v) || 0).toLocaleString("en-MY", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 const titleCase = (s: string | null) => (s ? s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "—");
+const srcLabel = (s: string) => (s === "xiaohongshu" ? "小红书" : titleCase(s));
 const fmtDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" }) : "—");
 const fmtDT = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-MY", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 const initials = (s: string) => (s || "?").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
@@ -56,7 +57,7 @@ export default function CustomersPanel() {
                   <td className="crm-mono">{c.conversations}{c.unread > 0 && <span className="crm-unread" style={{ marginLeft: 4 }}>{c.unread}</span>}</td>
                   <td className="crm-mono">{c.omsJobs}</td>
                   <td className="crm-mono">{rm(c.revenue)}</td>
-                  <td>{c.sources.map((s) => <span key={s} className="crm-dot" style={{ background: SRC_COLOR[s] ?? "#94a3b8", marginRight: 3 }} title={titleCase(s)} />)}</td>
+                  <td>{c.sources.map((s) => <span key={s} className="crm-dot" style={{ background: SRC_COLOR[s] ?? "#94a3b8", marginRight: 3 }} title={srcLabel(s)} />)}</td>
                   <td className="crm-muted sm">{fmtDate(c.lastActivityAt)}</td>
                 </tr>
               ))}
@@ -106,7 +107,7 @@ function CustomerDetail({ detail, onGoLeads, onGoInbox }: { detail: CrmCustomerD
           <div className="crm-devices">
             {detail.leads.map((l) => (
               <div key={l.id} className="crm-device">
-                <span className="crm-mono sm">{l.leadNo}<span className="crm-muted"> · {l.source ? titleCase(l.source) : "Unknown"}</span></span>
+                <span className="crm-mono sm">{l.leadNo}<span className="crm-muted"> · {l.source ? srcLabel(l.source) : "Unknown"}</span></span>
                 <span className={`crm-badge crm-badge-${STATUS_BADGE[l.status] ?? "muted"}`}>{titleCase(l.status)}</span>
               </div>
             ))}

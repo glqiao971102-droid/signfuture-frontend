@@ -43,14 +43,14 @@ const initials = (s: string) => (s || "?").split(/\s+/).map((w) => w[0]).join(""
 // Lead source (keys = the BE source list). WhatsApp leads are auto-attributed: a Facebook / Instagram ad or post
 // click → Facebook, the Google ad's pre-filled message → Google, anything else → Unknown until the salesperson asks.
 const SOURCE_LABEL: Record<string, string> = {
-  unknown: "Unknown", facebook: "Facebook", google: "Google", referral: "Referral", walk_in: "Walk-in",
+  unknown: "Unknown", facebook: "Facebook", google: "Google", xiaohongshu: "小红书", referral: "Referral", walk_in: "Walk-in",
   web: "Website", phone: "Phone", whatsapp: "WhatsApp", other: "Other",
 };
 const SOURCE_COLOR: Record<string, string> = {
-  facebook: "#1877f2", google: "#ea4335", referral: "#a855f7", walk_in: "#f59e0b", web: "#38bdf8", phone: "#94a3b8", whatsapp: "#25d366", other: "#94a3b8", // #64748b is reserved for Unknown
+  facebook: "#1877f2", google: "#ea4335", xiaohongshu: "#ec4899", referral: "#a855f7", walk_in: "#f59e0b", web: "#38bdf8", phone: "#94a3b8", whatsapp: "#25d366", other: "#94a3b8", // #64748b is reserved for Unknown
 };
 /** The answers a salesperson records after asking an Unknown customer how they found us. */
-const CONFIRM_SOURCES = ["referral", "facebook", "google", "walk_in", "other"];
+const CONFIRM_SOURCES = ["referral", "facebook", "google", "xiaohongshu", "walk_in", "other"];
 const isUnknownSource = (s: string | null | undefined) => !s || s === "unknown";
 const sourceLabel = (s: string | null | undefined) => (!s || s === "unknown" ? "Unknown" : SOURCE_LABEL[s] ?? titleCase(s));
 /** Only ever link out to http(s). */

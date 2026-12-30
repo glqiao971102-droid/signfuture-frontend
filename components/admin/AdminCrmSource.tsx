@@ -67,6 +67,7 @@ function parseGoogleAdsCsv(text: string): { rows: ParsedAdRow[]; warning?: strin
 
 const SOURCE_META: Record<string, { label: string; color: string }> = {
   facebook: { label: "Facebook", color: "#1877f2" }, google: { label: "Google", color: "#ea4335" },
+  xiaohongshu: { label: "小红书", color: "#ec4899" },
   whatsapp: { label: "WhatsApp", color: "#25d366" }, referral: { label: "Referral", color: "#a855f7" },
   walk_in: { label: "Walk-in", color: "#f59e0b" }, web: { label: "Website", color: "#38bdf8" },
   phone: { label: "Phone", color: "#94a3b8" }, other: { label: "Other", color: "#94a3b8" }, unknown: { label: "Unknown", color: "#64748b" },

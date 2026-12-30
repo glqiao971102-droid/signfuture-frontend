@@ -36,7 +36,7 @@ const titleCase = (s: string | null) => (s ? s.replace(/_/g, " ").replace(/\b\w/
 // Lead source (keys = the BE source list). Unknown = nobody has confirmed how the customer found us yet.
 const SOURCE_OPTIONS: { key: string; label: string }[] = [
   { key: "unknown", label: "Unknown" }, { key: "facebook", label: "Facebook" }, { key: "google", label: "Google" },
-  { key: "referral", label: "Referral" }, { key: "walk_in", label: "Walk-in" }, { key: "web", label: "Website" },
+  { key: "xiaohongshu", label: "小红书" }, { key: "referral", label: "Referral" }, { key: "walk_in", label: "Walk-in" }, { key: "web", label: "Website" },
   { key: "phone", label: "Phone" }, { key: "whatsapp", label: "WhatsApp" }, { key: "other", label: "Other" },
 ];
 const sourceKey = (s: string | null | undefined) => (!s || s === "unknown" ? "unknown" : s);

@@ -16,7 +16,7 @@ const STATUS_LABEL: Record<string, string> = {
   won: "Won", lost: "Lost", on_hold: "On Hold",
 };
 const SOURCE_LABEL: Record<string, string> = {
-  whatsapp: "WhatsApp", facebook: "Facebook", google: "Google", referral: "Referral",
+  whatsapp: "WhatsApp", facebook: "Facebook", google: "Google", xiaohongshu: "小红书", referral: "Referral",
   walk_in: "Walk-in", web: "Website", phone: "Phone", other: "Other", unknown: "Unknown",
 };
 
