@@ -133,36 +133,42 @@ export default function AdminCrm({ view }: { view: CrmView }) {
 
   return (
     <div className="crm-root">
-      <div className="crm-head">
-        <div>
-          <h1>{h.title}</h1>
-          <p className="crm-sub">{h.sub}</p>
-        </div>
-        <GlobalSearch />
-      </div>
+      {/* The Inbox has its own heading and fills the window; the side menu leads to the other CRM pages. */}
+      {effective !== "inbox" && (
+        <>
+          <div className="crm-head">
+            <div>
+              <h1>{h.title}</h1>
+              <p className="crm-sub">{h.sub}</p>
+            </div>
+            <GlobalSearch />
+          </div>
 
-      <div className="crm-tabs">
-        {tabs.filter((t) => t.show).map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            className={`crm-tab${effective === t.key ? " is-active" : ""}`}
-            onClick={() => router.push(`/admin/crm?view=${t.key}`)}
-          >
-            {t.label}
-            {t.key === "inbox" && effective !== "inbox" && toCheck > 0 && <span className="crm-badge crm-badge-amber" style={{ marginLeft: 6 }} title="Chats where someone has to say: new or existing? · 待确认">{toCheck} to check</span>}
-          </button>
-        ))}
-      </div>
+          <div className="crm-tabs">
+            {tabs.filter((t) => t.show).map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                className={`crm-tab${effective === t.key ? " is-active" : ""}`}
+                onClick={() => router.push(`/admin/crm?view=${t.key}`)}
+              >
+                {t.label}
+                {t.key === "inbox" && toCheck > 0 && <span className="crm-badge crm-badge-amber" style={{ marginLeft: 6 }} title="Chats where someone has to say: new or existing? · 待确认">{toCheck} to check</span>}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
 
-      {effective === "overview" ? <OverviewPanel /> : effective === "numbers" ? <NumbersPanel /> : effective === "leads" ? <LeadsPanel /> : effective === "customers" ? <CustomersPanel /> : effective === "source" ? <SourcePanel /> : effective === "tasks" ? <TasksPanel /> : effective === "risk" ? <RiskPanel /> : effective === "devices" ? <DevicesPanel /> : effective === "offboarding" ? <OffboardingPanel /> : effective === "calendar" ? <CalendarPanel /> : effective === "audit" ? <AuditPanel /> : effective === "saudit" ? <SalesAuditPanel /> : effective === "pipeline" ? <PipelinePanel /> : effective === "settings" ? <SettingsPanel /> : <InboxPanel />}
+      {effective === "overview" ? <OverviewPanel /> : effective === "numbers" ? <NumbersPanel /> : effective === "leads" ? <LeadsPanel /> : effective === "customers" ? <CustomersPanel /> : effective === "source" ? <SourcePanel /> : effective === "tasks" ? <TasksPanel /> : effective === "risk" ? <RiskPanel /> : effective === "devices" ? <DevicesPanel /> : effective === "offboarding" ? <OffboardingPanel /> : effective === "calendar" ? <CalendarPanel /> : effective === "audit" ? <AuditPanel /> : effective === "saudit" ? <SalesAuditPanel /> : effective === "pipeline" ? <PipelinePanel /> : effective === "settings" ? <SettingsPanel /> : <InboxPanel search={<GlobalSearch bare placeholder="Search conversations…" />} />}
 
       <style>{CRM_CSS}</style>
     </div>
   );
 }
 
-function GlobalSearch() {
+/** `bare` = the page around it draws the box. */
+function GlobalSearch({ bare, placeholder = "🔍 Search the CRM…" }: { bare?: boolean; placeholder?: string }) {
   const router = useRouter();
   const [q, setQ] = useState("");
   const [res, setRes] = useState<CrmSearchResult | null>(null);
@@ -176,7 +182,7 @@ function GlobalSearch() {
   const go = (view: string, chat?: string | number) => { setOpen(false); setQ(""); router.push(`/admin/crm?view=${view}${chat ? `&conversation=${chat}` : ""}`); };
   return (
     <div className="crm-gsearch">
-      <input className="crm-search" style={{ width: 230 }} placeholder="🔍 Search the CRM…" value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => res && setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 180)} />
+      <input className={bare ? undefined : "crm-search"} style={bare ? undefined : { width: 230 }} placeholder={placeholder} aria-label="Search the CRM" value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => res && setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 180)} />
       {open && res && (
         <div className="crm-gsearch-drop">
           {res.groups.length === 0 ? <div className="crm-muted sm" style={{ padding: 10 }}>No matches.</div> : res.groups.map((g) => (
@@ -284,75 +290,14 @@ const CRM_CSS = `
 .crm-actions{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:16px;flex-wrap:wrap;}
 .crm-err{background:rgba(244,63,94,.1);border:1px solid rgba(244,63,94,.4);color:#fda4af;border-radius:8px;padding:8px 10px;font-size:12.5px;margin-top:10px;}
 
-/* ===== Inbox (Phase 2) ===== */
-.crm-inbox-wrap{display:flex;flex-direction:column;gap:10px;}
-.crm-inbox-notif{display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line-soft);border-radius:10px;padding:8px 12px;font-size:12.5px;color:var(--muted);}
-.crm-inbox-notif b{color:var(--text);}
-.crm-notif-hot{color:#fda4af;font-weight:700;}
-.crm-inbox{display:grid;grid-template-columns:320px minmax(0,1fr) 320px;gap:0;height:calc(100vh - 250px);min-height:480px;border:1px solid var(--line-soft);border-radius:14px;overflow:hidden;background:var(--panel);}
-.crm-inbox-list{border-right:1px solid var(--line-soft);display:flex;flex-direction:column;min-height:0;}
-.crm-inbox-listhead{padding:10px;border-bottom:1px solid var(--line-soft);display:flex;flex-direction:column;gap:8px;}
-.crm-inbox-statusrow{display:flex;gap:6px;flex-wrap:wrap;}
+/* ===== Small parts used by several panels ===== */
 .crm-chip{background:var(--panel-strong);border:1px solid var(--line-soft);color:var(--muted);border-radius:999px;padding:4px 11px;font-size:11.5px;font-weight:600;cursor:pointer;}
 .crm-chip.is-active{background:var(--cyan);border-color:var(--cyan);color:#06243a;}
-.crm-inbox-convos{overflow-y:auto;flex:1;min-height:0;}
-.crm-convo{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;border:none;border-bottom:1px solid var(--line-soft);padding:10px 12px;cursor:pointer;}
-.crm-convo:hover{background:var(--panel-strong);}
-.crm-convo.is-active{background:rgba(56,189,248,.1);box-shadow:inset 3px 0 0 var(--cyan);}
-.crm-convo-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;}
-.crm-convo-top{display:flex;justify-content:space-between;gap:8px;font-size:13px;}
-.crm-convo-top b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.crm-convo-time{color:var(--muted);font-size:11px;flex-shrink:0;}
-.crm-convo-prev{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .crm-unread{background:var(--cyan);color:#06243a;font-size:11px;font-weight:800;border-radius:999px;min-width:18px;height:18px;display:flex;align-items:center;justify-content:center;padding:0 5px;}
-.crm-inbox-thread{display:flex;flex-direction:column;min-height:0;}
-.crm-thread-head{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line-soft);}
-.crm-thread-who{flex:1;min-width:0;display:flex;flex-direction:column;}
-.crm-thread-who b{font-size:14px;}
-.crm-inbox-back{display:none;}
-.crm-thread-msgs{flex:1;overflow-y:auto;min-height:0;padding:14px;display:flex;flex-direction:column;gap:12px;background:var(--bg);}
-.crm-msg{display:flex;flex-direction:column;max-width:78%;}
-.crm-msg.out{align-self:flex-end;align-items:flex-end;}
-.crm-msg.in{align-self:flex-start;align-items:flex-start;}
-.crm-bubble{border-radius:12px;padding:8px 11px;font-size:13px;line-height:1.45;position:relative;}
-.crm-msg.in .crm-bubble{background:var(--panel-strong);border:1px solid var(--line-soft);border-bottom-left-radius:3px;}
-.crm-msg.out .crm-bubble{background:rgba(56,189,248,.16);border:1px solid rgba(56,189,248,.3);border-bottom-right-radius:3px;}
-.crm-bubble p{margin:0;white-space:pre-wrap;word-break:break-word;}
-.crm-bubble-time{display:block;font-size:10px;color:var(--muted);margin-top:3px;text-align:right;}
-.crm-msg-sender{font-size:10.5px;margin-top:3px;padding:0 3px;}
 .crm-verified{color:#6ee7b7;font-weight:600;}
 .crm-unverified{color:#fcd34d;font-weight:600;background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.3);border-radius:6px;padding:1px 6px;}
-.crm-attach-img{max-width:200px;max-height:180px;border-radius:8px;display:block;margin-bottom:4px;}
-.crm-attach-doc{display:inline-block;background:var(--panel);border:1px solid var(--line-soft);border-radius:8px;padding:6px 10px;font-size:12px;color:var(--text);text-decoration:none;margin-bottom:4px;}
-.crm-composer{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--line-soft);}
-.crm-composer-input{flex:1;min-width:0;background:var(--panel-strong);border:1px solid var(--line-soft);border-radius:999px;padding:10px 14px;color:var(--text);font-size:13px;font-family:inherit;}
-.crm-inbox-ctx{border-left:1px solid var(--line-soft);overflow-y:auto;min-height:0;}
-.crm-ctx{padding:14px;}
-.crm-ctx-head{display:flex;align-items:center;gap:10px;margin-bottom:10px;}
-.crm-ctx-head b{font-size:14px;}
-.crm-ctx-kv{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;padding:5px 0;border-bottom:1px solid var(--line-soft);}
-.crm-ctx-kv span{color:var(--muted);}
-.crm-tasklist{display:flex;flex-direction:column;gap:6px;margin-bottom:8px;}
-.crm-task{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;cursor:pointer;}
-.crm-task.is-done .crm-task-main b{text-decoration:line-through;color:var(--muted);}
-.crm-task input{margin-top:2px;}
-.crm-task-main{flex:1;}
+.crm-inbox-statusrow{display:flex;gap:6px;flex-wrap:wrap;}
 .crm-task-add{display:flex;gap:6px;align-items:center;margin-top:4px;}
-.crm-inbox-detailsbtn,.crm-inbox-ctxback{display:none;}
-@media(max-width:1200px){
-  .crm-inbox{grid-template-columns:300px minmax(0,1fr);}
-  .crm-inbox-ctx{display:none;}
-  .crm-inbox-detailsbtn{display:inline-flex;}
-  .crm-inbox.show-ctx .crm-inbox-ctx{display:block;position:absolute;inset:0;background:var(--panel);z-index:5;}
-  .crm-inbox{position:relative;}
-  .crm-inbox-ctxback{display:inline-flex;margin-bottom:10px;}
-}
-@media(max-width:860px){
-  .crm-inbox{grid-template-columns:1fr;height:calc(100vh - 220px);}
-  .crm-inbox-back{display:inline-flex;}
-  .crm-inbox.has-sel .crm-inbox-list{display:none;}
-  .crm-inbox:not(.has-sel) .crm-inbox-thread{display:none;}
-}
 
 /* ===== Risk Monitor (Phase 3) ===== */
 .crm-risk-disclaimer{display:flex;gap:10px;align-items:flex-start;background:rgba(244,63,94,.08);border:1px solid rgba(244,63,94,.35);color:#fda4af;border-radius:12px;padding:11px 14px;font-size:12.5px;line-height:1.5;margin-bottom:14px;}

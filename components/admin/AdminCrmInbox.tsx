@@ -1,37 +1,57 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
-import { api, ApiError, API_BASE, type CrmInboxList, type CrmThread, type CrmChatMessage, type CrmKnown, type CrmNotifications, type CrmGupshupBalance, type CrmWaReferral } from "@/lib/api";
-import { canOperate } from "@/lib/adminPerms";
-import { AiSummaryCard } from "./AdminCrmAiSummary";
-import { removeAsking, removeLeadConfirm } from "./AdminCrmLeads";
+import { api, ApiError, API_BASE, type CrmConversationRow, type CrmEmployee, type CrmInboxList, type CrmLeadEvent, type CrmThread, type CrmChatMessage, type CrmKnown, type CrmNotifications, type CrmGupshupBalance, type CrmWaReferral } from "@/lib/api";
+import { canOpen, canOperate } from "@/lib/adminPerms";
+import { AiSummaryCard, myDateTime } from "./AdminCrmAiSummary";
+import { Icon, type IconName } from "./AdminCrmIcons";
+import { eventLabel, removeAsking, removeLeadConfirm } from "./AdminCrmLeads";
 import { LostReasonModal } from "./AdminCrmLostReason";
-
-// Link-styled button (globals.css is parked → inline). Used for cross-tab deep-links.
-const LINK_BTN: React.CSSProperties = { background: "none", border: "none", padding: 0, margin: 0, font: "inherit", color: "#38bdf8", cursor: "pointer", textDecoration: "underline" };
+import { VoiceNote } from "./AdminCrmVoiceNote";
+import css from "./AdminCrmInbox.module.css";
 
 const LEAD_STATUS = [
   { key: "new", label: "New" }, { key: "contacted", label: "Contacted" }, { key: "quoted", label: "Quoted" },
   { key: "negotiating", label: "Negotiating" }, { key: "won", label: "Won" }, { key: "lost", label: "Lost" }, { key: "on_hold", label: "On Hold" },
 ];
-const CHANNEL_LABEL: Record<string, string> = { crm_app: "via CRM", whatsapp_app: "via WhatsApp App", linked_device: "via Linked Device", system: "system" };
+const CHAT_STATUS = [{ key: "open", label: "Open" }, { key: "pending", label: "Pending" }, { key: "closed", label: "Closed" }];
+const CHANNEL_LABEL: Record<string, string> = { crm_app: "via CRM", whatsapp_app: "via WhatsApp", linked_device: "via Linked Device", system: "system" };
 const STATUS_DOT: Record<string, string> = { new: "#38bdf8", contacted: "#3b82f6", quoted: "#f59e0b", negotiating: "#a855f7", won: "#22c55e", lost: "#ef4444", on_hold: "#94a3b8" };
 // Live auto-refresh interval (ms): the Inbox re-polls the conversation list, the unread
 // counts, and the open thread on its own so new WhatsApp messages (and phone-app replies
 // synced via Meta echoes) appear without a manual refresh. Paused while the tab is hidden.
 const POLL_MS = 6000;
 
+
+const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(" ");
 const rm = (v: number | null | undefined) => (v == null ? "—" : `RM ${(Number(v) || 0).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const initials = (s: string) => (s || "?").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
 const digits = (p: string | null) => (p || "").replace(/[^\d]/g, "");
+/** A Malaysian mobile number in groups, "+60 12 345 6789"; any other number as it is. */
+const phoneText = (p: string) => { const m = digits(p).match(/^60(1\d)(\d{3,4})(\d{4})$/); return m ? `+60 ${m[1]} ${m[2]} ${m[3]}` : p; };
 const timeOf = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString("en-MY", { hour: "2-digit", minute: "2-digit" }) : "");
 const dayOf = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-MY", { day: "numeric", month: "short" }) : "");
+const dayKey = (iso: string | null | undefined) => (iso ? new Date(iso).toDateString() : "");
+/** In the list: the time for today, else the day. */
+const whenOf = (iso: string | null) => (dayKey(iso) === new Date().toDateString() ? timeOf(iso) : dayOf(iso));
+/** Between the messages: "30 December", with the year when it is not this one. */
+const longDay = (iso: string) => { const d = new Date(iso); return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" }); };
 // A date-only value ("YYYY-MM-DD") → "30 Dec 2026". Parse as LOCAL midnight (no 'Z') so it never shifts a day; fall back to the raw string if unparseable.
 const fmtDay = (d: string | null) => { if (!d) return "—"; const dt = new Date(`${d}T00:00`); return isNaN(dt.getTime()) ? d : dt.toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" }); };
 const isoDay = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" }) : "");
 const titleCase = (s: string | null) => (s ? s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "—");
+/** The number, or what the server says instead of one (a customer whose WhatsApp shows a username only). */
+const contactOf = (c: CrmConversationRow) => (c.customerPhone ? phoneText(c.customerPhone) : (c as { contactNote?: string | null }).contactNote || "No phone");
+
+/** How the server writes a message without words → what to show for it. */
+const KINDS: Record<string, { icon: IconName; label: string }> = {
+  "🎤 Voice message": { icon: "mic", label: "Voice message" }, "📷 Photo": { icon: "image", label: "Photo" },
+  "🎞 Video": { icon: "video", label: "Video" }, "📎 File": { icon: "file", label: "File" },
+};
+/** "[reaction]", "[sticker]", "[location]"… = a kind of WhatsApp message that has no text of its own. */
+const otherKind = (s: string | null) => { const m = (s || "").trim().match(/^\[([a-z_]+)\]$/i); return m ? titleCase(m[1]) : null; };
 
 // Lead source (keys = the BE source list). Unknown = nobody has confirmed how the customer found us yet.
 const SOURCE_OPTIONS: { key: string; label: string }[] = [
@@ -43,7 +63,7 @@ const sourceKey = (s: string | null | undefined) => (!s || s === "unknown" ? "un
 const sourceLabel = (s: string | null | undefined) => SOURCE_OPTIONS.find((o) => o.key === sourceKey(s))?.label ?? titleCase(s ?? null);
 // New enquiry or someone we already know: the server puts only new enquiries in Leads, the other chats show here only.
 const TYPE_OPTIONS: { key: string; label: string }[] = [
-  { key: "", label: "All chats · 全部" }, { key: "leads", label: "Leads · 新客户" },
+  { key: "", label: "All chats" }, { key: "leads", label: "Leads · 新客户" },
   { key: "existing", label: "Existing contacts · 旧客户" }, { key: "check", label: "To check · 待确认" },
 ];
 const TYPE_EMPTY: Record<string, string> = { leads: "No leads here.", existing: "No existing contacts here.", check: "Nothing to check." };
@@ -63,41 +83,54 @@ const isInstagramUrl = (u: string | null) => {
   if (!u) return false;
   try { const h = new URL(u).hostname.toLowerCase(); return h === "instagram.com" || h.endsWith(".instagram.com"); } catch { return false; }
 };
-const IXS_CSS = `
-.crm-ixs-ref{display:flex;gap:9px;align-items:flex-start;background:rgba(24,119,242,.1);border:1px solid rgba(24,119,242,.38);border-radius:9px;padding:7px 9px;margin-bottom:6px;max-width:340px;}
-.crm-ixs-ref-img{width:56px;height:56px;max-width:64px;max-height:64px;object-fit:cover;border-radius:6px;flex:0 0 auto;background:rgba(15,23,42,.5);}
-.crm-ixs-ref-main{min-width:0;display:flex;flex-direction:column;gap:2px;font-size:12px;}
-.crm-ixs-ref-k{font-size:10.5px;font-weight:800;letter-spacing:.3px;color:#93c5fd;text-transform:uppercase;}
-.crm-ixs-ref-h{font-size:12.5px;word-break:break-word;}
-.crm-ixs-ref-b{color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;}
-.crm-ixs-link{color:var(--cyan);text-decoration:none;font-weight:600;font-size:11.5px;white-space:nowrap;}
-.crm-ixs-link:hover{text-decoration:underline;}
-.crm-ixs-hint{font-size:12px;color:#fcd34d;background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.35);border-radius:8px;padding:6px 9px;margin:-4px 0 8px;line-height:1.45;}
-.crm-ixs-detail{font-size:11.5px;color:var(--muted);margin:-4px 0 8px;word-break:break-word;}
-.crm-ixs-who{display:flex;align-items:center;gap:1px 6px;min-width:0;overflow:hidden;}
-.crm-ixs-who b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.crm-convo-top>b{flex:1;}
-.crm-ixs-meta{display:flex;flex-wrap:wrap;align-items:center;gap:3px 8px;margin-top:2px;font-size:10px;color:#64748b;}
-.crm-thread-who .crm-ixs-who{flex-wrap:wrap;}
-.crm-badge.crm-ixs-kchip{flex:0 0 auto;font-size:10px;padding:1px 7px;}
-.crm-ixs-types{display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
-.crm-ixs-types .crm-select{flex:1 1 130px;min-width:0;}
-.crm-chip.crm-ixs-check{border-color:rgba(251,191,36,.45);color:#fcd34d;background:rgba(251,191,36,.08);}
-.crm-chip.crm-ixs-check.is-active{background:#fbbf24;border-color:#fbbf24;color:#3b2a03;}
-.crm-ixs-known{background:var(--panel-strong);border:1px solid var(--line-soft);border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:12.5px;line-height:1.5;overflow-wrap:anywhere;}
-.crm-ixs-known.is-check{background:rgba(251,191,36,.08);border-color:rgba(251,191,36,.45);}
-.crm-ixs-known-h{font-size:13px;font-weight:800;margin-bottom:4px;}
-.crm-ixs-known.is-check .crm-ixs-known-h{color:#fcd34d;}
-.crm-ixs-known-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px;}
-.crm-ixs-ok{font-size:12px;font-weight:600;color:#6ee7b7;margin:0 0 8px;}
-.crm-btn.crm-ixs-quiet{width:100%;margin-top:10px;color:var(--muted);}
-@media(max-width:860px){.crm-inbox-wrap .crm-inbox{grid-template-columns:minmax(0,1fr);}}
-@media(max-width:600px){
-  .crm-inbox-wrap .crm-thread-head,.crm-inbox-wrap .crm-convo-top{flex-wrap:wrap;gap:4px 8px;}
-  .crm-inbox-wrap .crm-thread-who{order:1;flex:1 1 100%;}
-  .crm-inbox-wrap .crm-convo-top>b{order:-1;flex:1 1 100%;}
+
+const FACES = ["#4c6777", "#454f7a", "#5a4f85", "#2c7c86", "#2f6493", "#6a5570", "#3f6f5c"];
+function Face({ c, big, stage }: { c: CrmConversationRow; big?: boolean; stage?: boolean }) {
+  return (
+    <span className={cx(css.face, big && css.big)} style={{ background: FACES[c.id % FACES.length] }}>
+      {initials(c.customerName)}
+      {stage && c.leadStatus && <span className={css.stage} style={{ background: STATUS_DOT[c.leadStatus] ?? "#64748b" }} title={`Lead: ${titleCase(c.leadStatus)}`} />}
+    </span>
+  );
 }
-`;
+
+function Pick({ children, className, ...rest }: React.SelectHTMLAttributes<HTMLSelectElement>) {
+  return <span className={cx(css.pick, className)}><select {...rest}>{children}</select><Icon name="chevron" size={16} /></span>;
+}
+
+/** A square button that opens a small menu; closes on a choice, a click elsewhere, or Esc. */
+function Pop({ icon, label, isSet, children }: { icon: IconName; label: string; isSet?: boolean; children: (close: () => void) => React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div className={css.pop} ref={box}>
+      <button type="button" className={cx(css.square, isSet && css.isSet)} aria-expanded={open} aria-label={label} title={label} onClick={() => setOpen(!open)}><Icon name={icon} /></button>
+      {open && <div className={css.menu}>{children(() => setOpen(false))}</div>}
+    </div>
+  );
+}
+function Tick({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return <button type="button" className={css.tick} aria-pressed={on} onClick={onClick}>{on && <Icon name="check" size={16} />}{children}</button>;
+}
+
+/** WhatsApp counts as connected while messages keep coming in (in or out, the last 24 hours) and this page can reach the server. */
+function WhatsAppState({ lastAt, failing }: { lastAt: string | null; failing: boolean }) {
+  const live = !failing && lastAt != null && Date.now() - new Date(lastAt).getTime() < 24 * 3600 * 1000;
+  return (
+    <span className={cx(css.wire, !live && css.isOff)} title={live ? `Last message ${myDateTime(lastAt)}. New messages appear here by themselves · 新消息会自动出现，不用刷新` : undefined}>
+      <Icon name="whatsapp" size={19} /><span className={css.lamp} />
+      {failing ? "Not updating — trying again" : live ? "WhatsApp Connected" : lastAt ? `No WhatsApp message since ${dayOf(lastAt)}` : "No WhatsApp messages yet"}
+    </span>
+  );
+}
 
 // Gupshup wallet: every WhatsApp message is billed from a prepaid USD wallet (1 credit = 1 USD).
 // Refresh cadence is slow on purpose — the BE caches 60s and Gupshup rate-limits.
@@ -105,7 +138,7 @@ const BALANCE_POLL_MS = 60_000;
 const BALANCE_LOW = 10; // amber at/below
 const BALANCE_CRITICAL = 5; // red at/below (Gupshup's own low-balance email fires at $5)
 
-function GupshupBalanceChip() {
+function GupshupBalance() {
   const [b, setB] = useState<CrmGupshupBalance | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback((force = false) => {
@@ -121,67 +154,51 @@ function GupshupBalanceChip() {
     return () => clearInterval(h);
   }, [load]);
 
-  const box: React.CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "8px 12px", marginBottom: 10, borderRadius: 10, border: "1px solid rgba(148,163,184,.25)", background: "rgba(15,23,42,.55)", fontSize: 13 };
-  const refreshBtn = (
-    <button type="button" className="crm-btn ghost sm" onClick={() => load(true)} disabled={busy} title="Refresh balance · 刷新余额" style={{ marginLeft: "auto" }}>
-      {busy ? "…" : "↻"}
-    </button>
-  );
-
-  if (!b) return <div style={box}><span>💳 Gupshup 余额</span><span className="crm-muted">读取中…</span></div>;
-
-  if (!b.configured) {
-    return (
-      <div style={box}>
-        <span>💳 Gupshup 余额</span>
-        <span className="crm-muted" style={{ fontSize: 12 }}>未设置 · 需在后端 .env 填 GUPSHUP_APP_ID + GUPSHUP_WALLET_TOKEN</span>
-      </div>
-    );
-  }
-
-  if (!b.ok || b.balance == null) {
-    return (
-      <div style={{ ...box, borderColor: "rgba(245,158,11,.5)" }}>
-        <span>💳 Gupshup 余额</span>
-        <span style={{ color: "#f59e0b", fontSize: 12 }}>读取失败 · {b.error || "unknown error"}</span>
-        {refreshBtn}
-      </div>
-    );
-  }
+  const label = <><Icon name="wallet" size={17} />Gupshup 剩余</>;
+  if (!b) return <span className={css.stat}>{label}<small>读取中…</small></span>;
+  if (!b.configured) return <span className={css.stat} title="需在后端 .env 填 GUPSHUP_APP_ID + GUPSHUP_WALLET_TOKEN">{label}<small>未设置</small></span>;
+  const again = <button type="button" className={css.mini} onClick={() => load(true)} disabled={busy} aria-label="Refresh balance" title="Refresh balance · 刷新余额"><Icon name="refresh" size={15} /></button>;
+  if (!b.ok || b.balance == null) return <span className={css.stat}>{label}<span className={css.low}>读取失败 · {b.error || "unknown error"}</span>{again}</span>;
 
   const bal = b.balance;
-  const color = bal <= BALANCE_CRITICAL ? "#ef4444" : bal <= BALANCE_LOW ? "#f59e0b" : "#22c55e";
   const fmt = bal.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-  const at = b.fetchedAt ? new Date(b.fetchedAt).toLocaleTimeString("en-MY", { hour: "2-digit", minute: "2-digit" }) : "";
+  const more = [
+    `≈ ${b.currency || "USD"} ${fmt}`,
+    b.overDraftLimit ? `透支额度 ${b.overDraftLimit}` : "",
+    b.fetchedAt ? `更新于 ${timeOf(b.fetchedAt)}` : "",
+  ].filter(Boolean).join(" · ");
   return (
-    <div style={{ ...box, borderColor: color }}>
-      <span>💳 Gupshup 剩余</span>
-      <b style={{ color, fontSize: 16 }}>{fmt}</b>
-      <span className="crm-muted" style={{ fontSize: 12 }}>credits (≈ {b.currency || "USD"} {fmt})</span>
-      {bal <= BALANCE_CRITICAL && <span style={{ color: "#ef4444", fontSize: 12, fontWeight: 600 }}>⚠ 余额偏低,请尽快充值</span>}
-      {bal > BALANCE_CRITICAL && bal <= BALANCE_LOW && <span style={{ color: "#f59e0b", fontSize: 12 }}>余额不多了</span>}
-      {b.overDraftLimit != null && b.overDraftLimit !== 0 && <span className="crm-muted" style={{ fontSize: 11 }}>透支额度 {b.overDraftLimit}</span>}
-      {at && <span className="crm-muted" style={{ fontSize: 11 }}>更新于 {at}</span>}
-      {refreshBtn}
-    </div>
+    <span className={cx(css.stat, bal <= BALANCE_CRITICAL ? css.isBad : bal <= BALANCE_LOW ? css.isLow : css.isGood)} title={more}>
+      {label}<b>{fmt}</b><small>credits</small>
+      {bal <= BALANCE_CRITICAL ? <span className={css.bad}>余额偏低，请尽快充值</span> : bal <= BALANCE_LOW ? <span className={css.low}>余额不多了</span> : null}
+      {again}
+    </span>
   );
 }
 
-export default function InboxPanel() {
+const SORTS = [{ key: "new", label: "Newest first · 最新" }, { key: "unread", label: "Unread first · 未读先" }, { key: "wait", label: "Waiting longest · 等最久" }];
+/** The customer wrote last and the chat is not closed. */
+const waitsForUs = (c: CrmConversationRow) => c.lastMessageDirection === "inbound" && c.status !== "closed";
+
+export default function InboxPanel({ search: wordSearch }: { search: React.ReactNode }) {
+  const { user } = useAuth();
   const [list, setList] = useState<CrmInboxList | null>(null);
   const [notif, setNotif] = useState<CrmNotifications | null>(null);
   const [status, setStatus] = useState("");
   const [owner, setOwner] = useState(""); // "" = All salespeople, "unassigned", or an employee id
   const [type, setType] = useState(""); // "" = all chats, or a TYPE_OPTIONS key
   const [search, setSearch] = useState("");
+  // Applied here, on the chats the server sent.
+  const [unread, setUnread] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [stage, setStage] = useState(""); // a lead status
+  const [sort, setSort] = useState("new");
   const [selected, setSelected] = useState<number | null>(null);
   const [thread, setThread] = useState<CrmThread | null>(null);
   const [mobileCtx, setMobileCtx] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
-  // Demo seed shows on localhost only (its endpoint isn't exposed in production).
-  const [isLocal, setIsLocal] = useState(false);
-  useEffect(() => { setIsLocal(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname)); }, []);
+  const isLocal = useIsLocal();
 
   // Always load with the filters now on screen (an action may finish after they changed), and drop an answer older than
   // the list already shown: a slow poll must not undo what "Add to Leads" / "Existing contact" just changed.
@@ -267,131 +284,210 @@ export default function InboxPanel() {
 
   const seed = async () => { setSeeding(true); try { await api.adminCrmSeedInbox(); loadList(); loadNotif(); } catch { /* ignore */ } finally { setSeeding(false); } };
 
+  // The newest message of any chat, whatever the filters (a filtered list may leave it out).
+  const lastAt = useRef<string | null>(null);
+  for (const c of list?.data ?? []) if (c.lastMessageAt && (!lastAt.current || new Date(c.lastMessageAt) > new Date(lastAt.current))) lastAt.current = c.lastMessageAt;
+
+  const rows = useMemo(() => {
+    // The open chat stays in "Unread" although opening it has just marked it read.
+    const r = (list?.data ?? []).filter((c) => (!unread || c.unreadCount > 0 || c.id === selected) && (!waiting || waitsForUs(c)) && (!stage || c.leadStatus === stage));
+    if (sort === "unread") return [...r].sort((a, b) => Number(b.unreadCount > 0) - Number(a.unreadCount > 0));
+    if (sort === "wait") return [...r].sort((a, b) => Number(waitsForUs(b)) - Number(waitsForUs(a)) || (waitsForUs(a) ? +new Date(a.lastMessageAt ?? 0) - +new Date(b.lastMessageAt ?? 0) : 0));
+    return r;
+  }, [list, unread, waiting, stage, sort, selected]);
+
   // Once the Inbox is up, a poll that fails only shows its error on top: the open chat and a half-typed task stay.
   if (err && !list) return <div className="crm-err">{err}</div>;
   if (!list) return <p className="crm-muted">Loading…</p>;
 
   const s = list.summary;
-  const filtered = Boolean(status || owner || search);
-  // The count covers every chat, so the chip clears the other filters: the list then shows exactly that many.
-  const toggleCheck = () => {
-    if (type === "check") { setType(""); return; }
-    setType("check"); setStatus(""); setOwner(""); setSearch("");
+  const filtered = Boolean(status || owner || search || unread || waiting || stage);
+  const showAll = () => { setStatus(""); setUnread(false); if (type === "check") setType(""); };
+  const clearAll = () => { setStatus(""); setOwner(""); setType(""); setSearch(""); setUnread(false); setWaiting(false); setStage(""); };
+  // The count covers every chat, so the pill clears the other filters: the list then shows exactly that many.
+  const toggleCheck = () => { const on = type === "check"; clearAll(); if (!on) setType("check"); };
+  const setChatStatus = async (id: number, v: string) => {
+    try { await api.adminCrmUpdateConversation(id, { status: v }); void reread(id); }
+    catch (e) { alert(e instanceof ApiError ? e.message : "Could not change the conversation status."); }
   };
+  const tasks = notif?.summary;
 
   return (
-    <div className="crm-inbox-wrap">
-      <style>{IXS_CSS}</style>
-      {err && <div className="crm-err" style={{ margin: 0 }}>{err}</div>}
-      <GupshupBalanceChip />
-      {notif && (notif.summary.unreadConversations > 0 || notif.summary.overdueTasks > 0 || notif.summary.dueToday > 0) && (
-        <div className="crm-inbox-notif">
-          🔔 <b>{notif.summary.unreadConversations}</b> unread · <b>{notif.summary.openTasks}</b> open tasks
-          {notif.summary.overdueTasks > 0 && <span className="crm-notif-hot"> · {notif.summary.overdueTasks} overdue</span>}
-          {notif.summary.dueToday > 0 && <span> · {notif.summary.dueToday} due today</span>}
-        </div>
-      )}
-
-      <div className={`crm-inbox${selected != null ? " has-sel" : ""}${mobileCtx ? " show-ctx" : ""}`}>
-        {/* LIST */}
-        <div className="crm-inbox-list">
-          <div className="crm-inbox-listhead">
-            <input className="crm-search" style={{ width: "100%" }} placeholder="Search customer or phone…" value={search} onChange={(e) => setSearch(e.target.value)} />
-            <div className="crm-inbox-statusrow">
-              {["", "open", "pending", "closed"].map((st) => (
-                <button key={st || "all"} type="button" className={`crm-chip${status === st ? " is-active" : ""}`} onClick={() => setStatus(st)}>{st ? titleCase(st) : `All ${s.total}`}</button>
-              ))}
-            </div>
-            {/* Missing count = a server that can't tell new from existing yet → no filter that would do nothing. */}
-            {s.toCheck != null && (
-              <div className="crm-ixs-types">
-                <select className="crm-select" value={type} onChange={(e) => setType(e.target.value)} title="新客户 / 旧客户 · New enquiries or existing contacts">
-                  {TYPE_OPTIONS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
-                </select>
-                {(s.toCheck > 0 || type === "check") && (
-                  <button
-                    type="button"
-                    className={`crm-chip crm-ixs-check${type === "check" ? " is-active" : ""}`}
-                    onClick={toggleCheck}
-                    title={type === "check" ? "Show all chats again" : "Not in Leads yet: we may already know these people, or they haven't said what they want. New or existing?"}
-                  >
-                    ⚠ {s.toCheck} to check · 待确认{type === "check" ? " ✕" : ""}
-                  </button>
-                )}
-              </div>
-            )}
-            <select
-              className="crm-select"
-              style={{ width: "100%", marginTop: 6 }}
-              value={owner}
-              onChange={(e) => setOwner(e.target.value)}
-              title="按业务员筛选 · Filter by salesperson"
-            >
-              <option value="">👥 All Salespeople · 全部业务员</option>
-              {list.employees.filter((e) => e.id != null).map((e) => (
-                <option key={e.id} value={String(e.id)}>{e.name}</option>
-              ))}
-              <option value="unassigned">— Unassigned · 未分配 —</option>
-            </select>
-            <div className="crm-muted sm" style={{ marginTop: 6, fontSize: 11, display: "flex", alignItems: "center", gap: 5 }}>
-              <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#22c55e", display: "inline-block", boxShadow: "0 0 6px rgba(34,197,94,.9)" }} />
-              实时更新中 · 新消息会自动出现,不用刷新
-            </div>
-          </div>
-          <div className="crm-inbox-convos">
-            {list.data.length === 0 ? (
-              <div className="crm-draw-empty">{filtered ? "No chats match the search / filters above." : TYPE_EMPTY[type] ?? "No conversations yet."}{isLocal && !type && !filtered && <><br /><button type="button" className="crm-btn ghost sm" style={{ marginTop: 10 }} onClick={seed} disabled={seeding}>{seeding ? "Seeding…" : "Seed Demo Conversations"}</button></>}</div>
-            ) : list.data.map((c) => (
-              <button key={c.id} type="button" className={`crm-convo${selected === c.id ? " is-active" : ""}`} onClick={() => openThread(c.id)}>
-                <span className="crm-avatar">{initials(c.customerName)}</span>
-                <span className="crm-convo-main">
-                  <span className="crm-convo-top">{c.leadStatus && <span className="crm-dot" style={{ background: STATUS_DOT[c.leadStatus] ?? "#64748b", marginRight: 5 }} title={c.leadStatus} />}<b>{c.customerName}</b><span className="crm-convo-time">{c.lastMessageAt ? dayOf(c.lastMessageAt) : ""}</span></span>
-                  <span className="crm-convo-prev">{c.lastMessageDirection === "outbound" ? "↩ " : ""}{c.lastMessagePreview || "No messages"}</span>
-                  <span className="crm-ixs-meta">
-                    {(c.ownerName || !c.known) && <span style={c.ownerName ? { color: "#60a5fa" } : undefined}>👤 {c.ownerName || "未分配 Unassigned"}</span>}
-                    <KnownChip known={c.known} />
-                  </span>
-                </span>
-                {c.unreadCount > 0 && <span className="crm-unread">{c.unreadCount}</span>}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* THREAD */}
-        <div className="crm-inbox-thread">
-          {selected == null ? (
-            <div className="crm-draw-empty" style={{ margin: "auto" }}>Select a conversation to view the chat.</div>
-          ) : !thread ? (
-            <p className="crm-muted" style={{ padding: 16 }}>Loading…</p>
-          ) : (
-            <ThreadView thread={thread} onBack={closeThread} onDetails={() => setMobileCtx(true)} onRefresh={() => openThread(selected)} loadNotif={loadNotif} />
+    <div className={cx(css.root, selected != null && css.inChat)}>
+      <header className={css.head}>
+        <div><h1>Inbox</h1><p>Manage customer conversations</p></div>
+        <div className={css.headInfo}>
+          <WhatsAppState lastAt={lastAt.current} failing={err != null} />
+          <GupshupBalance />
+          {tasks && tasks.openTasks > 0 && (
+            <button type="button" className={css.stat} onClick={() => router.push("/admin/crm?view=tasks")} title="Open the follow-up tasks">
+              <Icon name="tasks" size={17} /><span><b>{tasks.openTasks}</b> open task{tasks.openTasks === 1 ? "" : "s"}{tasks.overdueTasks > 0 && <span className={css.bad}> · {tasks.overdueTasks} overdue</span>}{tasks.dueToday > 0 && <> · {tasks.dueToday} due today</>}</span>
+            </button>
           )}
         </div>
+      </header>
 
-        {/* CONTEXT */}
-        <div className="crm-inbox-ctx">
-          {thread && <ContextPanel thread={thread} onBack={() => setMobileCtx(false)} reread={() => reread(thread.data.id)} loadNotif={loadNotif} loadList={loadList} />}
+      <div className={css.filters}>
+        <div className={css.pills}>
+          <button type="button" className={cx(css.pill, !status && !unread && type !== "check" && css.isOn)} onClick={showAll}>All conversations <span className={css.count}>{s.total}</span></button>
+          <button type="button" className={cx(css.pill, unread && css.isOn)} aria-pressed={unread} onClick={() => setUnread(!unread)}><span className={css.lamp} />Unread <span className={css.count}>{s.unread}</span></button>
+          {CHAT_STATUS.map((st) => <button key={st.key} type="button" className={cx(css.pill, status === st.key && css.isOn)} aria-pressed={status === st.key} onClick={() => setStatus(status === st.key ? "" : st.key)}>{st.label}</button>)}
+          {s.toCheck != null && (s.toCheck > 0 || type === "check") && (
+            <button
+              type="button"
+              className={cx(css.pill, css.warn, type === "check" && css.isOn)}
+              aria-pressed={type === "check"}
+              onClick={toggleCheck}
+              title={type === "check" ? "Show all chats again" : "Not in Leads yet: we may already know these people, or they haven't said what they want. New or existing?"}
+            >
+              To check · 待确认 <span className={css.count}>{s.toCheck}</span>
+            </button>
+          )}
         </div>
+        <div className={css.tools}>
+          {/* Missing count = a server that can't tell new from existing yet → no filter that would do nothing. */}
+          {s.toCheck != null && (
+            <Pick value={type} onChange={(e) => setType(e.target.value)} aria-label="New enquiries or existing contacts" title="新客户 / 旧客户 · New enquiries or existing contacts">
+              {TYPE_OPTIONS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+            </Pick>
+          )}
+          <Pick value={owner} onChange={(e) => setOwner(e.target.value)} aria-label="Salesperson" title="按业务员筛选 · Filter by salesperson">
+            <option value="">All assignees</option>
+            {list.employees.filter((e) => e.id != null).map((e) => <option key={e.id} value={String(e.id)}>{e.name}</option>)}
+            <option value="unassigned">Unassigned · 未分配</option>
+          </Pick>
+          <Pop icon="funnel" label="More filters · 更多筛选" isSet={waiting || Boolean(stage)}>
+            {(close) => (
+              <>
+                <Tick on={waiting} onClick={() => setWaiting(!waiting)}>Waiting for our reply · 等我们回复</Tick>
+                <hr />
+                <div className={css.menuTitle}>Lead status</div>
+                <Tick on={!stage} onClick={() => setStage("")}>Any</Tick>
+                {LEAD_STATUS.map((o) => <Tick key={o.key} on={stage === o.key} onClick={() => setStage(o.key)}>{o.label}</Tick>)}
+                <hr />
+                <button type="button" onClick={() => { clearAll(); close(); }}><Icon name="refresh" size={16} />Clear all filters · 全部清除</button>
+              </>
+            )}
+          </Pop>
+          <div className={cx(css.search, css.topSearch)}><Icon name="search" />{wordSearch}</div>
+        </div>
+      </div>
+
+      {err && <div className="crm-err" style={{ margin: 0 }}>{err}</div>}
+
+      <div className={cx(css.panel, selected != null && css.hasChat, mobileCtx && css.showSide)}>
+        <section className={css.list} aria-label="Conversations">
+          <div className={css.listHead}>
+            <div className={css.search}><Icon name="search" /><input placeholder="Search customer or phone…" aria-label="Search customer or phone" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+            <Pop icon="sliders" label="Sort · 排序" isSet={sort !== "new"}>
+              {(close) => <><div className={css.menuTitle}>Sort by · 排序</div>{SORTS.map((o) => <Tick key={o.key} on={sort === o.key} onClick={() => { setSort(o.key); close(); }}>{o.label}</Tick>)}</>}
+            </Pop>
+          </div>
+          <div className={css.scroll}>
+            {rows.length === 0 ? (
+              <div className={css.empty}>
+                {filtered ? "No chats match the search / filters above." : TYPE_EMPTY[type] ?? "No conversations yet."}
+                {filtered && <><br /><button type="button" className={css.btn} style={{ marginTop: 12 }} onClick={clearAll}>Clear all filters</button></>}
+                {isLocal && !type && !filtered && <><br /><button type="button" className={css.btn} style={{ marginTop: 12 }} onClick={seed} disabled={seeding}>{seeding ? "Seeding…" : "Seed Demo Conversations"}</button></>}
+              </div>
+            ) : rows.map((c) => <Row key={c.id} c={c} on={selected === c.id} onOpen={() => openThread(c.id)} />)}
+          </div>
+        </section>
+
+        <section className={css.chat} aria-label="Chat">
+          {selected == null ? <div className={css.empty}>Select a conversation to view the chat.</div>
+            : !thread ? <div className={css.empty}>Loading…</div>
+            : <ThreadView thread={thread} onBack={closeThread} onDetails={() => setMobileCtx(true)} onRefresh={() => openThread(selected)} onStatus={(v) => setChatStatus(thread.data.id, v)} loadNotif={loadNotif} />}
+        </section>
+
+        <aside className={css.side} aria-label="Customer">
+          {thread ? <ContextPanel thread={thread} employees={list.employees} onBack={() => setMobileCtx(false)} onRefresh={() => openThread(thread.data.id)} onStatus={(v) => setChatStatus(thread.data.id, v)} reread={() => reread(thread.data.id)} loadNotif={loadNotif} loadList={loadList} canEdit={canOperate(user, "crm-inbox")} /> : <div className={css.empty}>The customer&apos;s details show here.</div>}
+        </aside>
       </div>
     </div>
   );
+}
+
+/** Demo helpers show on localhost only (their endpoints aren't exposed in production). */
+function useIsLocal() {
+  const [isLocal, setIsLocal] = useState(false);
+  useEffect(() => { setIsLocal(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname)); }, []);
+  return isLocal;
 }
 
 /** What can change on the server without a new message: the chat's status, its lead (added, removed, edited), its label and its tasks. */
 const detailsKey = (t: CrmThread) => JSON.stringify([t.data.status, t.lead, t.data.known ?? null, t.removedLead ?? null, t.tasks]);
 
 /** Shown when the chat is not in Leads because we (may) already know the number. */
-function KnownChip({ known }: { known?: CrmKnown | null }) {
+function KnownTag({ known }: { known?: CrmKnown | null }) {
   if (!known) return null;
-  return <span className={`crm-badge crm-badge-${known.needsCheck ? "amber" : "muted"} crm-ixs-kchip`} title={[known.label, known.detail].filter(Boolean).join(" — ")}>{known.needsCheck ? "To check" : "Existing"}</span>;
+  return <span className={cx(css.tag, known.needsCheck && css.isCheck)} title={[known.label, known.detail].filter(Boolean).join(" — ")}>{known.needsCheck ? "To check" : "Existing"}</span>;
 }
 
-function ThreadView({ thread, onBack, onDetails, onRefresh, loadNotif }: { thread: CrmThread; onBack: () => void; onDetails: () => void; onRefresh: () => void; loadNotif: () => void }) {
+function Row({ c, on, onOpen }: { c: CrmConversationRow; on: boolean; onOpen: () => void }) {
+  const text = c.lastMessagePreview || "No messages";
+  const kind = KINDS[text];
+  const other = otherKind(text);
+  const ours = c.lastMessageDirection === "outbound" ? "↩ " : "";
+  return (
+    <button type="button" className={cx(css.row, on && css.isOn, c.unreadCount > 0 && css.isNew)} aria-current={on || undefined} onClick={onOpen}>
+      <Face c={c} stage />
+      <span className={css.rowMain}>
+        <span className={css.rowTop}><b>{c.customerName}</b><time>{c.lastMessageAt ? whenOf(c.lastMessageAt) : ""}</time></span>
+        {kind ? <span className={css.kind}>{ours}<Icon name={kind.icon} size={16} />{kind.label}</span>
+          : other ? <span className={css.kind}>{ours}<span className={css.tag}>{other}</span></span>
+          : <span className={css.rowText}>{ours}{text}</span>}
+        <KnownTag known={c.known} />
+        <span className={css.rowFoot}>
+          <span className={css.rowTags}>
+            <span className={css.via}><Icon name="whatsapp" size={16} />WhatsApp</span>
+            {(c.ownerName || !c.known) && <span className={css.who} title="Salesperson · 业务员">{c.ownerName || "Unassigned 未分配"}</span>}
+          </span>
+          {c.unreadCount > 0 && <span className={css.unread} aria-label={`${c.unreadCount} unread`}>{c.unreadCount}</span>}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function ContactButtons({ phone }: { phone: string | null }) {
+  if (!phone) return null;
+  return (
+    <>
+      <a className={css.btn} href={`tel:${phone}`} aria-label="Call" title="Call"><Icon name="phone" size={17} /><span>Call</span></a>
+      <a className={css.btn} href={`https://wa.me/${digits(phone)}`} target="_blank" rel="noreferrer" aria-label="WhatsApp" title="Open in WhatsApp"><Icon name="whatsapp" size={19} className={css.wa} /><span>WhatsApp</span></a>
+    </>
+  );
+}
+
+/** "⋯" of a chat, in the chat's heading and in the customer's. */
+function MoreMenu({ thread, onRefresh, onStatus, onSimulate }: { thread: CrmThread; onRefresh: () => void; onStatus: (v: string) => void; onSimulate?: () => void }) {
+  const router = useRouter();
+  const { user } = useAuth();
+  const c = thread.data;
+  const lead = thread.lead;
+  return (
+    <Pop icon="dots" label="More · 更多">
+      {(close) => {
+        const item = (icon: IconName, label: string, run: () => void) => <button key={label} type="button" onClick={() => { close(); run(); }}><Icon name={icon} size={17} />{label}</button>;
+        return (
+          <>
+            {lead && canOpen(user, "crm-leads") && item("card", `Open lead ${lead.leadNo}`, () => router.push(`/admin/crm?view=leads&lead=${lead.id}`))}
+            {c.customerPhone && item("note", "Copy phone number", () => { void navigator.clipboard?.writeText(c.customerPhone!); })}
+            {canOperate(user, "crm-inbox") && CHAT_STATUS.filter((o) => o.key !== c.status).map((o) => item("check", `Mark as ${o.label}`, () => onStatus(o.key)))}
+            {item("refresh", "Load this chat again", onRefresh)}
+            {onSimulate && item("mic", "Simulate incoming (localhost)", onSimulate)}
+          </>
+        );
+      }}
+    </Pop>
+  );
+}
+
+function ThreadView({ thread, onBack, onDetails, onRefresh, onStatus, loadNotif }: { thread: CrmThread; onBack: () => void; onDetails: () => void; onRefresh: () => void; onStatus: (v: string) => void; loadNotif: () => void }) {
   const c = thread.data;
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [isLocal, setIsLocal] = useState(false);
-  useEffect(() => { setIsLocal(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname)); }, []);
+  const isLocal = useIsLocal();
 
   // Track whether the user is parked at the bottom. New live messages scroll into view
   // only when they already were — if they scrolled up to read history, don't yank them.
@@ -400,36 +496,93 @@ function ThreadView({ thread, onBack, onDetails, onRefresh, loadNotif }: { threa
     const el = scrollRef.current; if (!el) return;
     atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   };
+  const toBottom = useCallback(() => { if (atBottomRef.current) scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight); }, []);
   // Switching to a different conversation always lands at the newest message.
-  useEffect(() => { atBottomRef.current = true; const el = scrollRef.current; if (el) el.scrollTo(0, el.scrollHeight); }, [thread.data.id]);
-  useEffect(() => { if (atBottomRef.current) scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight); }, [thread.messages.length]);
+  useEffect(() => { atBottomRef.current = true; toBottom(); }, [thread.data.id, toBottom]);
+  useEffect(toBottom, [thread.messages.length, toBottom]);
+  // Less room (a longer reply being typed, a smaller window) must not hide the newest message.
+  useEffect(() => { const el = scrollRef.current; if (!el) return; const room = new ResizeObserver(toBottom); room.observe(el); return () => room.disconnect(); }, [toBottom]);
 
-  // CRM is READ-ONLY: agents reply on the phone's WhatsApp app (free; synced back here
-  // via Meta coexistence echoes). The CRM never sends, so it can never trigger a Meta
-  // charge. "Simulate incoming" is a localhost-only demo helper (records an inbound row).
+  // "Simulate incoming" is a localhost-only demo helper (records an inbound row).
   const simulate = async () => { try { await api.adminCrmSimulateInbound(c.id); onRefresh(); loadNotif(); } catch { /* ignore */ } };
 
   return (
     <>
-      <div className="crm-thread-head">
-        <button type="button" className="crm-inbox-back crm-btn ghost sm" onClick={onBack}>←</button>
-        <span className="crm-avatar">{initials(c.customerName)}</span>
-        <div className="crm-thread-who">
-          {c.known ? <span className="crm-ixs-who"><b>{c.customerName}</b><KnownChip known={c.known} /></span> : <b>{c.customerName}</b>}
-          <span className="crm-muted sm">{c.customerPhone || (c as { contactNote?: string | null }).contactNote || "No phone"}{thread.number ? ` · ${thread.number.phoneNumber}` : ""}</span>
+      <div className={css.chatHead}>
+        <button type="button" className={cx(css.square, css.backBtn)} onClick={onBack} aria-label="Back to the list"><Icon name="back" /></button>
+        <Face c={c} big />
+        <div className={css.title}>
+          <h2>{c.customerName}</h2>
+          <div>
+            <span>{contactOf(c)}</span>·
+            <span className={css.waChip} title={thread.number ? `Our number: ${thread.number.phoneNumber}` : undefined}><Icon name="whatsapp" size={15} />WhatsApp</span>
+            <KnownTag known={c.known} />
+          </div>
         </div>
-        {isLocal && <button type="button" className="crm-btn ghost sm" onClick={simulate} title="Demo: simulate an incoming customer message">⤵ Simulate incoming</button>}
-        <button type="button" className="crm-inbox-detailsbtn crm-btn ghost sm" onClick={onDetails} title="Customer details">ⓘ</button>
+        <div className={css.acts}>
+          <ContactButtons phone={c.customerPhone} />
+          <button type="button" className={cx(css.square, css.infoBtn)} onClick={onDetails} aria-label="Customer details" title="Customer details"><Icon name="info" /></button>
+          <MoreMenu thread={thread} onRefresh={onRefresh} onStatus={onStatus} onSimulate={isLocal ? simulate : undefined} />
+        </div>
       </div>
 
-      <div className="crm-thread-msgs" ref={scrollRef} onScroll={onScroll}>
-        {thread.messages.map((m) => <Bubble key={m.id} m={m} />)}
+      {/* A photo that finishes loading makes the chat longer: stay at the newest message then too. */}
+      <div className={css.msgs} ref={scrollRef} onScroll={onScroll} onLoadCapture={toBottom} tabIndex={0} aria-label="Messages">
+        {thread.messages.map((m, i) => {
+          const prev = thread.messages[i - 1];
+          const newDay = dayKey(m.at) !== dayKey(prev?.at);
+          const follows = !newDay && prev?.direction === m.direction && prev.senderVerified === m.senderVerified && prev.senderName === m.senderName && prev.channel === m.channel;
+          return (
+            <Fragment key={m.id}>
+              {newDay && m.at && <div className={css.day}><span>{longDay(m.at)}</span></div>}
+              <Bubble m={m} follows={follows} />
+            </Fragment>
+          );
+        })}
       </div>
 
-      <div className="crm-composer" style={{ justifyContent: "center" }}>
-        <span className="crm-muted sm" style={{ textAlign: "center", lineHeight: 1.5 }}>🔒 只读模式 · 请用手机 WhatsApp 回复客户,会自动同步到这里(不产生讯息费 / no messaging charge)</span>
-      </div>
+      <ReplyBar key={c.id} thread={thread} />
     </>
+  );
+}
+
+/** What was typed in a chat and not taken to WhatsApp yet, kept while going through other chats. */
+const drafts = new Map<number, string>();
+
+/**
+ * The CRM is READ-ONLY: it never sends, so it can never cause a Meta charge. The text is handed to WhatsApp, where the
+ * person presses send; the message then comes back here by itself, like every reply made on the phone.
+ */
+function ReplyBar({ thread }: { thread: CrmThread }) {
+  const c = thread.data;
+  const [text, setText] = useState(drafts.get(c.id) ?? "");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const link = useRef<HTMLAnchorElement>(null);
+  const write = (v: string) => { setText(v); if (v) drafts.set(c.id, v); else drafts.delete(c.id); };
+  useLayoutEffect(() => { const el = input.current; if (el) { el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; } }, [text]);
+  const ours = thread.number ? <b>{phoneText(thread.number.phoneNumber)}</b> : "公司号码";
+
+  if (!c.customerPhone) return (
+    <div className={css.reply}>
+      <div className={css.replyBox}><Icon name="lock" /><p>对方的 WhatsApp 没有公开号码，这里打不开对话。请用手机 WhatsApp 回复。</p></div>
+    </div>
+  );
+  return (
+    <div className={css.reply}>
+      <div className={css.replyRow}>
+        <div className={css.replyBox}>
+          <textarea
+            ref={input} rows={1} maxLength={2000} value={text} placeholder="Type a message…" aria-label="Message to continue in WhatsApp"
+            onChange={(e) => write(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && text.trim()) { e.preventDefault(); link.current?.click(); } }}
+          />
+        </div>
+        <a ref={link} className={cx(css.btn, css.solid)} href={`https://wa.me/${digits(c.customerPhone)}${text.trim() ? `?text=${encodeURIComponent(text.trim())}` : ""}`} target="_blank" rel="noreferrer" onClick={() => setTimeout(() => write(""), 0)}>
+          <Icon name="send" />Send in WhatsApp
+        </a>
+      </div>
+      <div className={css.replyNote}><Icon name="lock" size={13} /><span>CRM 不会自己发送：按下后在 WhatsApp 打开这个对话并带上文字，请用 {ours} 按发送，回复会自动出现在这里（不产生讯息费）。</span></div>
+    </div>
   );
 }
 
@@ -439,88 +592,61 @@ function mediaSrc(url: string): string {
   return url.startsWith("http") ? url : `${API_BASE}${url}`;
 }
 
-function Bubble({ m }: { m: CrmChatMessage }) {
+/** Keeps the first link it got: a new message signs new links for the whole chat, which would reload every photo. */
+function Photo({ src, name }: { src: string; name: string }) {
+  const [shown, setShown] = useState(src);
+  return <a href={src} target="_blank" rel="noreferrer"><img className={css.photo} src={shown} alt={name} onError={() => { if (shown !== src) setShown(src); }} /></a>;
+}
+
+function Bubble({ m, follows }: { m: CrmChatMessage; follows: boolean }) {
   const out = m.direction === "outbound";
   const del = !!m.isDeleted;
   // The ⚑ risk flags become click-throughs to the Risk Monitor (filtered by category) — but only
   // for viewers who can open Risk (matches AdminCrm's allow.risk); otherwise they stay informational.
   const router = useRouter();
   const { user } = useAuth();
-  const canRisk = Boolean(user?.isSuperAdmin) || Boolean(((user?.adminPermissions ?? {}) as Record<string, string>)["crm-risk"]);
+  const canRisk = canOpen(user, "crm-risk");
+  const voice = m.attachments.some((a) => a.type === "audio");
+  const other = otherKind(m.body);
+  const channel = CHANNEL_LABEL[m.channel] || m.channel;
   return (
-    <div className={`crm-msg ${out ? "out" : "in"}`}>
-      <div className="crm-bubble" style={del ? { opacity: 0.85, borderLeft: "3px solid rgba(239,68,68,.55)" } : undefined}>
-        {del && (
-          <div style={{ marginBottom: 5 }}>
-            <span
-              title="此讯息已在 WhatsApp 被删除,CRM 仍保留内容 / Deleted on WhatsApp — kept in CRM"
-              style={{
-                fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 999, whiteSpace: "nowrap",
-                color: "#fecaca", background: "rgba(239,68,68,.16)", border: "1px solid rgba(239,68,68,.45)",
-              }}
-            >
-              🚫 已在 WhatsApp 删除 / Deleted{m.deletedSource === "business" ? " · 员工" : m.deletedSource === "customer" ? " · 客户" : ""}
-            </span>
-          </div>
-        )}
-        {m.riskFlags && m.riskFlags.length > 0 && (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 5 }}>
-            {m.riskFlags.map((f, i) => {
-              const hot = f.severity === "critical" || f.severity === "high";
-              const med = f.severity === "medium";
-              const chipStyle: React.CSSProperties = {
-                fontSize: 10.5, fontWeight: 700, padding: "1px 7px", borderRadius: 999, whiteSpace: "nowrap",
-                color: hot ? "#fecaca" : med ? "#fde68a" : "#e2e8f0",
-                background: hot ? "rgba(239,68,68,.18)" : med ? "rgba(245,158,11,.18)" : "rgba(148,163,184,.18)",
-                border: `1px solid ${hot ? "rgba(239,68,68,.5)" : med ? "rgba(245,158,11,.5)" : "rgba(148,163,184,.4)"}`,
-              };
-              return canRisk ? (
-                <button
-                  key={i}
-                  type="button"
-                  title={`管理层风险标记 / Risk flag: ${f.label} — 点击在 Risk Monitor 复核`}
-                  style={{ ...chipStyle, cursor: "pointer" }}
-                  onClick={() => router.push(`/admin/crm?view=risk&category=${f.category}`)}
-                >
-                  ⚑ {f.label}
-                </button>
-              ) : (
-                <span key={i} title={`管理层风险标记 / Risk flag: ${f.label} — 在 Risk Monitor 复核`} style={chipStyle}>
-                  ⚑ {f.label}
-                </span>
-              );
+    <div className={cx(css.msg, out && css.out, follows && css.follows)}>
+      {/* Named once for messages in a row from the same sender. */}
+      {!follows && (m.senderVerified ? (
+        <span className={cx(css.sender, css.isKnown)}><Icon name="check" size={15} />{m.senderName}<em>· {channel}</em></span>
+      ) : (
+        <span className={css.sender} title="This message was not sent through an authenticated CRM session, so the individual sender cannot be verified."><Icon name="alert" size={15} />Sender Not Verified<em>· {channel}</em></span>
+      ))}
+      <div className={cx(css.bubble, del && css.isDeleted)}>
+        {(del || (m.riskFlags?.length ?? 0) > 0) && (
+          <div className={css.flags}>
+            {del && <span className={cx(css.flag, css.hot)} title="此讯息已在 WhatsApp 被删除,CRM 仍保留内容 / Deleted on WhatsApp — kept in CRM">🚫 已在 WhatsApp 删除 / Deleted{m.deletedSource === "business" ? " · 员工" : m.deletedSource === "customer" ? " · 客户" : ""}</span>}
+            {m.riskFlags?.map((f, i) => {
+              const look = cx(css.flag, f.severity === "critical" || f.severity === "high" ? css.hot : f.severity === "medium" ? css.medium : undefined);
+              const why = `管理层风险标记 / Risk flag: ${f.label} — `;
+              return canRisk
+                ? <button key={i} type="button" className={look} title={`${why}点击在 Risk Monitor 复核`} onClick={() => router.push(`/admin/crm?view=risk&category=${f.category}`)}>⚑ {f.label}</button>
+                : <span key={i} className={look} title={`${why}在 Risk Monitor 复核`}>⚑ {f.label}</span>;
             })}
           </div>
         )}
         {!out && m.referral && <ReferralCard r={m.referral} />}
         {m.attachments.map((a, i) => {
           const src = mediaSrc(a.url);
-          if (a.type === "image")
-            return <a key={i} href={src} target="_blank" rel="noreferrer"><img src={src} alt={a.name} className="crm-attach-img" /></a>;
-          if (a.type === "audio")
-            return <audio key={i} controls preload="metadata" src={src} className="crm-attach-audio" style={{ display: "block", maxWidth: "100%", margin: "3px 0" }} />;
-          if (a.type === "video")
-            return <video key={i} controls preload="metadata" src={src} className="crm-attach-video" style={{ display: "block", maxWidth: "100%", borderRadius: 8, margin: "3px 0" }} />;
-          return <a key={i} href={src} target="_blank" rel="noreferrer" className="crm-attach-doc">📄 {a.name}</a>;
+          if (a.type === "image") return <Photo key={i} src={src} name={a.name} />;
+          if (a.type === "audio") return <VoiceNote key={i} id={`${m.id}:${i}`} src={src} />;
+          if (a.type === "video") return <video key={i} controls preload="metadata" src={src} className={css.film} />;
+          return <a key={i} href={src} target="_blank" rel="noreferrer" className={css.doc}><Icon name="file" />{a.name}</a>;
         })}
-        {m.attachments.some((a) => a.type === "audio") && m.transcriptStatus === "done" && m.transcript && (
-          <p style={{ fontSize: 12, fontStyle: "italic", opacity: 0.85, margin: "4px 0 0", whiteSpace: "pre-wrap", lineHeight: 1.4 }}>
-            📝 {m.transcript}
-            <span style={{ opacity: 0.7 }}> · 自动转写 beta{m.transcriptLang ? ` · ${m.transcriptLang}` : ""}</span>
-          </p>
+        {voice && m.transcriptStatus === "done" && m.transcript && (
+          <div className={css.script}>
+            <Icon name="note" size={16} />
+            <div>Transcription: <i>{m.transcript}</i> <small style={{ whiteSpace: "nowrap" }}>· 自动转写 beta{m.transcriptLang ? ` · ${m.transcriptLang}` : ""}</small></div>
+          </div>
         )}
-        {m.attachments.some((a) => a.type === "audio") && (m.transcriptStatus === "pending" || m.transcriptStatus === "processing") && (
-          <p style={{ fontSize: 12, fontStyle: "italic", opacity: 0.6, margin: "4px 0 0" }}>📝 转写中… / Transcribing…</p>
-        )}
-        {m.body && <p>{m.body}</p>}
-        <span className="crm-bubble-time">{timeOf(m.at)}</span>
-      </div>
-      <div className="crm-msg-sender">
-        {m.senderVerified ? (
-          <span className="crm-verified">✓ {m.senderName} <span className="crm-muted">· {CHANNEL_LABEL[m.channel]}</span></span>
-        ) : (
-          <span className="crm-unverified" title="This message was not sent through an authenticated CRM session, so the individual sender cannot be verified.">⚠ Sender Not Verified <span className="crm-muted">· {CHANNEL_LABEL[m.channel] || m.channel}</span></span>
-        )}
+        {voice && (m.transcriptStatus === "pending" || m.transcriptStatus === "processing") && <div className={css.script}><Icon name="note" size={16} /><small>转写中… / Transcribing…</small></div>}
+        {other ? <span className={css.tag}>{other}</span> : m.body && <span className={css.words}>{m.body}</span>}
+        <span className={css.sent}>{timeOf(m.at)}{out && <Icon name="check" size={15} />}</span>
       </div>
     </div>
   );
@@ -539,26 +665,28 @@ function ReferralCard({ r }: { r: CrmWaReferral }) {
   const kind = (r.sourceType || "").toLowerCase() === "post" ? "post" : "ad";
   const where = isInstagramUrl(url) ? "an Instagram" : "a Facebook";
   return (
-    <div className="crm-ixs-ref">
-      {thumb && thumbOk && <img className="crm-ixs-ref-img" src={thumb} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setThumbOk(false)} />}
-      <div className="crm-ixs-ref-main">
-        <span className="crm-ixs-ref-k">📣 From {where} {kind}</span>
-        {r.headline && <b className="crm-ixs-ref-h">{r.headline}</b>}
-        {r.body && <span className="crm-ixs-ref-b" title={r.body}>{r.body}</span>}
-        {url && <a className="crm-ixs-link" href={url} target="_blank" rel="noreferrer noopener">Open {kind} ↗</a>}
+    <div className={css.ad}>
+      {thumb && thumbOk && <img src={thumb} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setThumbOk(false)} />}
+      <div>
+        <span>📣 From {where} {kind}</span>
+        {r.headline && <b>{r.headline}</b>}
+        {r.body && <p title={r.body}>{r.body}</p>}
+        {url && <a className={css.link} href={url} target="_blank" rel="noreferrer noopener">Open {kind} ↗</a>}
       </div>
     </div>
   );
 }
 
-function ContextPanel({ thread, onBack, reread, loadNotif, loadList }: { thread: CrmThread; onBack: () => void; reread: () => Promise<void>; loadNotif: () => void; loadList: () => void }) {
+function Card({ icon, title, className, children }: { icon: IconName; title: React.ReactNode; className?: string; children: React.ReactNode }) {
+  return <section className={cx(css.card, className)}><h3><Icon name={icon} size={19} />{title}</h3>{children}</section>;
+}
+
+function ContextPanel({ thread, employees, onBack, onRefresh, onStatus, reread, loadNotif, loadList, canEdit: canInboxEdit }: { thread: CrmThread; employees: CrmEmployee[]; onBack: () => void; onRefresh: () => void; onStatus: (v: string) => void; reread: () => Promise<void>; loadNotif: () => void; loadList: () => void; canEdit: boolean }) {
   const router = useRouter();
   // Only link to the Leads panel when this viewer can actually open it (matches AdminCrm's allow.leads),
   // else show the lead no. as plain text so there's no dead link for partial-grant admins.
   const { user } = useAuth();
-  const canLeads = Boolean(user?.isSuperAdmin) || Boolean(((user?.adminPermissions ?? {}) as Record<string, string>)["crm-leads"]);
-  // Generating an AI summary costs money → needs Inbox operate (edit) access; the BE enforces the same (POST).
-  const canInboxEdit = canOperate(user, "crm-inbox");
+  const canLeads = canOpen(user, "crm-leads");
   const c = thread.data;
   const lead = thread.lead;
   const [convStatus, setConvStatus] = useState(c.status);
@@ -655,126 +783,125 @@ function ContextPanel({ thread, onBack, reread, loadNotif, loadList }: { thread:
   };
   const toggleTask = async (id: number, done: boolean) => { try { await api.adminCrmUpdateTask(id, { status: done ? "done" : "open" }); void reread(); loadNotif(); } catch (e) { alert(e instanceof ApiError ? e.message : "Could not save the task."); } };
 
+  const viewOnly = canInboxEdit ? undefined : "View-only access";
+
   return (
-    <div className="crm-ctx">
-      <button type="button" className="crm-inbox-ctxback crm-btn ghost sm" onClick={onBack}>← Back to chat</button>
-      <div className="crm-ctx-head"><span className="crm-avatar">{initials(c.customerName)}</span><div><b>{c.customerName}</b><div className="crm-muted sm">{c.customerPhone || (c as { contactNote?: string | null }).contactNote || "No phone"}</div></div></div>
-      <div className="crm-draw-actions">
-        {c.customerPhone && <a className="crm-btn ghost sm" href={`https://wa.me/${digits(c.customerPhone)}`} target="_blank" rel="noreferrer">WhatsApp</a>}
-        {c.customerPhone && <a className="crm-btn ghost sm" href={`tel:${c.customerPhone}`}>📞 Call</a>}
+    <div className={css.sideBody}>
+      <button type="button" className={cx(css.btn, css.sideBack)} onClick={onBack}><Icon name="back" size={17} />Back to chat</button>
+      <div className={css.sideHead}>
+        <Face c={c} big />
+        <div className={css.title}><h2>{c.customerName}</h2><div><span>{contactOf(c)}</span></div></div>
+        <span className={css.state} data-state={convStatus}>
+          <select value={convStatus} disabled={!canInboxEdit} title={viewOnly ?? "Conversation status"} aria-label="Conversation status" onChange={(e) => changeConvStatus(e.target.value)}>
+            {CHAT_STATUS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+          </select>
+          <Icon name="chevron" size={15} />
+        </span>
+      </div>
+      <div className={css.sideActs}>
+        <ContactButtons phone={c.customerPhone} />
+        <MoreMenu thread={thread} onRefresh={onRefresh} onStatus={onStatus} />
       </div>
 
-      {/* #5 One-click Claude summary of this conversation (cached per conversation; regenerate on demand). */}
+      {/* #5 One-click Claude summary of this conversation (cached per conversation; regenerate on demand).
+          Generating costs money → needs Inbox operate (edit) access; the BE enforces the same (POST). */}
       <AiSummaryCard conversationId={c.id} canGenerate={canInboxEdit} canForce={Boolean(user?.isSuperAdmin)} />
 
-      <label className="crm-field"><span>Conversation Status</span>
-        <select value={convStatus} disabled={!canInboxEdit} title={canInboxEdit ? undefined : "View-only access"} onChange={(e) => changeConvStatus(e.target.value)}>
-          <option value="open">Open</option><option value="pending">Pending</option><option value="closed">Closed</option>
-        </select>
-      </label>
-
       {lead && (
-        <>
-          <div className="crm-sec-title">Lead · {canLeads ? <button type="button" style={LINK_BTN} title="Open full lead" onClick={() => router.push(`/admin/crm?view=leads&lead=${lead.id}`)}>{lead.leadNo}</button> : lead.leadNo}</div>
-          {added?.leadId === lead.id && <div className="crm-ixs-ok">✓ {added.text}</div>}
-          <label className="crm-field"><span>Lead Status</span>
-            <select value={leadStatus} disabled={!canInboxEdit} title={canInboxEdit ? undefined : "View-only access"} onChange={(e) => changeLeadStatus(e.target.value)}>
+        <Card icon="card" title="Lead Details">
+          {added?.leadId === lead.id && <div className={css.ok}>✓ {added.text}</div>}
+          <div className={css.fact}><span>Lead ID</span>{canLeads ? <button type="button" className={css.link} title="Open full lead" onClick={() => router.push(`/admin/crm?view=leads&lead=${lead.id}`)}>{lead.leadNo}</button> : <b>{lead.leadNo}</b>}</div>
+          <div className={css.fact}><span>Lead Status</span>
+            <Pick value={leadStatus} disabled={!canInboxEdit} title={viewOnly} aria-label="Lead Status" onChange={(e) => changeLeadStatus(e.target.value)}>
               {LEAD_STATUS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-            </select>
-          </label>
-          {canInboxEdit ? (
-            <label className="crm-field"><span>Source</span>
-              <select value={leadSource} disabled={savingSource} onChange={(e) => changeLeadSource(e.target.value)}>
+            </Pick>
+          </div>
+          <div className={css.fact}><span>Source</span>
+            {canInboxEdit ? (
+              <Pick value={leadSource} disabled={savingSource} aria-label="Source" onChange={(e) => changeLeadSource(e.target.value)}>
                 {SOURCE_OPTIONS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
                 {!SOURCE_OPTIONS.some((s) => s.key === leadSource) && <option value={leadSource}>{titleCase(leadSource)}</option>}
-              </select>
-            </label>
-          ) : (
-            <div className="crm-ctx-kv"><span>Source</span><b>{sourceLabel(leadSource)}</b></div>
-          )}
-          {leadSource === "unknown" && <div className="crm-ixs-hint">⚠ Ask how they found us (Facebook / Google / referral…){canInboxEdit ? ", then set the source above." : "."}</div>}
+              </Pick>
+            ) : <b>{sourceLabel(leadSource)}</b>}
+          </div>
+          {leadSource === "unknown" && <div className={css.hint}>⚠ Ask how they found us (Facebook / Google / referral…){canInboxEdit ? ", then set the source above." : "."}</div>}
           {(srcDetail || srcUrl) && (
-            <div className="crm-ixs-detail">
+            <div className={css.detail}>
               {srcDetail}
-              {srcUrl && <>{srcDetail ? " · " : ""}<a className="crm-ixs-link" href={srcUrl} target="_blank" rel="noreferrer noopener">{srcIsPost ? "Open post ↗" : "Open ad ↗"}</a></>}
+              {srcUrl && <>{srcDetail ? " · " : ""}<a className={css.link} href={srcUrl} target="_blank" rel="noreferrer noopener">{srcIsPost ? "Open post ↗" : "Open ad ↗"}</a></>}
             </div>
           )}
-          <div className="crm-ctx-kv"><span>Owner</span><b>{lead.currentOwnerName || "—"}</b></div>
-          <div className="crm-ctx-kv"><span>Est. Value</span><b>{rm(lead.estValue)}</b></div>
-          {lead.nextFollowupAt && <div className="crm-ctx-kv"><span>Next Follow-up</span><b>{fmtDay(lead.nextFollowupAt)}</b></div>}
+          <Assignee key={lead.id} lead={lead} employees={employees} onSaved={reread} onRefused={leadGone} />
+          <div className={css.fact}><span>Est. Value</span><b>{rm(lead.estValue)}</b></div>
+          {lead.nextFollowupAt && <div className={css.fact}><span>Next Follow-up</span><b>{fmtDay(lead.nextFollowupAt)}</b></div>}
           {canMove && canInboxEdit && (
-            <button type="button" className="crm-btn ghost sm crm-ixs-quiet" onClick={() => move("existing")} disabled={moving !== null} title="Not a new enquiry? Take this person out of Leads — the chat stays here">
+            <button type="button" className={cx(css.btn, css.wide)} onClick={() => move("existing")} disabled={moving !== null} title="Not a new enquiry? Take this person out of Leads — the chat stays here">
               {moving === "existing" ? "Removing…" : "Existing contact? Remove from Leads"}
             </button>
           )}
           {moveErr && <div className="crm-err">{moveErr}</div>}
-        </>
+        </Card>
       )}
 
       {!lead && canMove && (
-        <div className={`crm-ixs-known${known?.needsCheck ? " is-check" : ""}`}>
-          <div className="crm-ixs-known-h">{!known ? "Not in Leads" : known.needsCheck && c.status === "closed" ? "Not in Leads · chat closed" : known.needsCheck ? "New or existing? Please check · 待确认" : "Existing contact · 旧客户 — not in Leads"}</div>
+        <Card icon={known?.needsCheck ? "alert" : "user"} className={known?.needsCheck ? css.isCheck : undefined} title={!known ? "Not in Leads" : known.needsCheck && c.status === "closed" ? "Not in Leads · chat closed" : known.needsCheck ? "New or existing? 待确认" : "Existing contact · 旧客户"}>
           {known && (
             <>
-              <div><b>{known.label}</b>{known.detail ? ` · ${known.detail}` : ""}</div>
-              <div className="crm-muted sm">
+              <p><b>{known.label}</b>{known.detail ? ` · ${known.detail}` : ""}</p>
+              <p className={css.quiet}>
+                {!known.needsCheck && "Not in Leads. "}
                 {known.at && `${known.reason === "marked" ? "Marked" : "Kept out of Leads"} on ${isoDay(known.at)}. `}
                 {known.needsCheck && (known.reason === "unclear"
                   ? "If one of their first 5 messages asks for something new within a week, this chat moves to Leads by itself. "
                   : "Is this a new enquiry, or someone you already know? ")}
                 {known.needsCheck && c.status !== "closed" && "Not a customer? Set the conversation to Closed."}
-              </div>
+              </p>
             </>
           )}
           {thread.removedLead && (
-            <div className="crm-muted sm">
-              Was lead {canLeads ? <button type="button" style={LINK_BTN} title="Open the removed lead" onClick={() => router.push(`/admin/crm?view=leads&lead=${thread.removedLead!.id}`)}>{thread.removedLead.leadNo}</button> : thread.removedLead.leadNo}{canInboxEdit ? " — adding brings it back with its history." : "."}
-            </div>
+            <p className={css.quiet}>
+              Was lead {canLeads ? <button type="button" className={css.link} title="Open the removed lead" onClick={() => router.push(`/admin/crm?view=leads&lead=${thread.removedLead!.id}`)}>{thread.removedLead.leadNo}</button> : thread.removedLead.leadNo}{canInboxEdit ? " — adding brings it back with its history." : "."}
+            </p>
           )}
           {canInboxEdit && (
-            <div className="crm-ixs-known-btns">
-              <button type="button" className={`crm-btn ${known?.needsCheck ? "primary" : "ghost"} sm`} onClick={() => move("add")} disabled={moving !== null}>{moving === "add" ? "Adding…" : "＋ Add to Leads"}</button>
-              {known?.needsCheck && <button type="button" className="crm-btn ghost sm" onClick={() => move("existing")} disabled={moving !== null}>{moving === "existing" ? "Saving…" : "✓ Existing contact"}</button>}
+            <div className={css.btns}>
+              <button type="button" className={cx(css.btn, known?.needsCheck && css.solid)} onClick={() => move("add")} disabled={moving !== null}>{moving === "add" ? "Adding…" : "＋ Add to Leads"}</button>
+              {known?.needsCheck && <button type="button" className={css.btn} onClick={() => move("existing")} disabled={moving !== null}>{moving === "existing" ? "Saving…" : "✓ Existing contact"}</button>}
             </div>
           )}
           {moveErr && <div className="crm-err">{moveErr}</div>}
-        </div>
+        </Card>
       )}
 
-      {thread.jobs.length > 0 && (
-        <>
-          <div className="crm-sec-title">Linked OMS Jobs</div>
-          <div className="crm-devices">
-            {thread.jobs.map((j, i) => <div key={i} className="crm-device"><span className="crm-mono">{j.omsNo}<span className="crm-muted sm"> · {titleCase(j.status)}</span></span><span className="crm-mono">{rm(j.sales)}</span></div>)}
-          </div>
-        </>
-      )}
+      <Activity key={`a${c.id}`} thread={thread} canLeads={canLeads} />
 
-      {thread.quotations.length > 0 && (
-        <>
-          <div className="crm-sec-title">Approved Quotations</div>
-          <div className="crm-devices">
-            {thread.quotations.map((q) => <div key={q.id} className="crm-device"><span>{q.title}<span className="crm-muted sm"> · {titleCase(q.status)}</span></span><span className="crm-mono">{q.price != null ? rm(q.price) : "—"}</span></div>)}
-          </div>
-        </>
-      )}
-
-      <div className="crm-sec-title">Follow-up Tasks</div>
-      <div className="crm-tasklist">
-        {thread.tasks.length === 0 ? <span className="crm-muted sm">No tasks.</span> : thread.tasks.map((t) => (
-          <label key={t.id} className={`crm-task${t.status === "done" ? " is-done" : ""}`}>
+      <Card icon="tasks" title="Follow-up Tasks">
+        {thread.tasks.length === 0 ? <span className={css.quiet}>No tasks.</span> : thread.tasks.map((t) => (
+          <label key={t.id} className={cx(css.task, t.status === "done" && css.isDone)}>
             <input type="checkbox" checked={t.status === "done"} disabled={!canInboxEdit} onChange={(e) => toggleTask(t.id, e.target.checked)} />
-            <span className="crm-task-main"><b>{t.title}</b>{t.dueDate && <span className="crm-muted sm"> · due {t.dueDate}</span>}</span>
+            <span>{t.title}{t.dueDate && <span className={css.quiet}> · due {t.dueDate}</span>}</span>
           </label>
         ))}
-      </div>
-      {canInboxEdit && (
-        <div className="crm-task-add">
-          <input className="crm-search" style={{ flex: 1, minWidth: 0 }} placeholder="New follow-up task…" value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} />
-          <input type="date" className="crm-select" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} />
-          <button type="button" className="crm-btn primary sm" onClick={addTask} disabled={busy || !taskTitle.trim()}>Add</button>
-        </div>
+        {canInboxEdit && (
+          <div className={css.taskAdd}>
+            <input placeholder="New follow-up task…" aria-label="New follow-up task" value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void addTask(); }} />
+            <input type="date" aria-label="Due date" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} />
+            <button type="button" className={cx(css.btn, css.solid)} onClick={addTask} disabled={busy || !taskTitle.trim()}>Add</button>
+          </div>
+        )}
+      </Card>
+
+      {thread.jobs.length > 0 && (
+        <Card icon="briefcase" title="Linked OMS Jobs">
+          {thread.jobs.map((j, i) => <div key={i} className={css.line}><span>{j.omsNo}<span className={css.quiet}> · {titleCase(j.status)}</span></span><span>{rm(j.sales)}</span></div>)}
+        </Card>
       )}
+      {thread.quotations.length > 0 && (
+        <Card icon="file" title="Approved Quotations">
+          {thread.quotations.map((q) => <div key={q.id} className={css.line}><span>{q.title}<span className={css.quiet}> · {titleCase(q.status)}</span></span><span>{q.price != null ? rm(q.price) : "—"}</span></div>)}
+        </Card>
+      )}
+
       {askLost && lead && (
         <LostReasonModal
           leadLabel={`${lead.leadNo} · ${c.customerName}`}
@@ -786,4 +913,101 @@ function ContextPanel({ thread, onBack, reread, loadNotif, loadList }: { thread:
   );
 }
 
-export { STATUS_DOT };
+/** "Assigned to". A handover is recorded with its reason, as in Leads, and needs the same right (Leads, edit). */
+function Assignee({ lead, employees, onSaved, onRefused }: { lead: NonNullable<CrmThread["lead"]>; employees: CrmEmployee[]; onSaved: () => Promise<void>; onRefused: (e: unknown) => void }) {
+  const { user } = useAuth();
+  const [to, setTo] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const now = lead.currentOwnerName && lead.currentOwnerName.trim().toLowerCase() !== "unassigned" ? lead.currentOwnerName : "";
+  if (!canOperate(user, "crm-leads")) return <div className={css.fact}><span>Assigned to</span><b>{now || "Unassigned"}</b></div>;
+
+  const names = employees.map((e) => e.name).filter((n) => n.toLowerCase() !== "unassigned");
+  const pick = (name: string) => { setErr(null); setTo(name && name !== now ? name : null); setReason(now ? "" : "First assignment"); };
+  const save = async () => {
+    if (!to || !reason.trim() || saving) return;
+    setSaving(true); setErr(null);
+    try {
+      await api.adminCrmReassignLead(lead.id, { newOwnerId: employees.find((e) => e.name === to)?.id ?? null, newOwnerName: to, reason: reason.trim() });
+      await onSaved();
+      setTo(null);
+    } catch (e) { setErr(e instanceof ApiError ? e.message : "Could not assign this lead."); onRefused(e); } finally { setSaving(false); }
+  };
+  return (
+    <>
+      <div className={css.fact}><span>Assigned to</span>
+        <Pick value={to ?? now} disabled={saving} aria-label="Assigned to" onChange={(e) => pick(e.target.value)}>
+          {!now && <option value="">Unassigned</option>}
+          {now && !names.includes(now) && <option value={now}>{now}</option>}
+          {names.map((n) => <option key={n} value={n}>{n}</option>)}
+        </Pick>
+      </div>
+      {to && (
+        <div className={css.handover}>
+          {now ? <>Hand over from <b>{now}</b> to <b>{to}</b> — why?</> : <>Assign to <b>{to}</b> — reason</>}
+          <input value={reason} maxLength={190} placeholder="e.g. on leave, better fit" aria-label="Reason" onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void save(); }} />
+          <div className={css.btns}>
+            <button type="button" className={cx(css.btn, css.solid)} onClick={save} disabled={saving || !reason.trim()}>{saving ? "Saving…" : "Save"}</button>
+            <button type="button" className={css.btn} onClick={() => setTo(null)} disabled={saving}>Cancel</button>
+          </div>
+          {err && <div className="crm-err">{err}</div>}
+        </div>
+      )}
+    </>
+  );
+}
+
+const ACTIVITY_SHORT = 4;
+const ACTIVITY_MAX = 40;
+
+/** What happened, newest first: who wrote (messages in a row count as one), finished tasks and, for those who may see Leads, the lead's own history. */
+function Activity({ thread, canLeads }: { thread: CrmThread; canLeads: boolean }) {
+  const lead = thread.lead;
+  const leadId = canLeads ? lead?.id : undefined;
+  const [events, setEvents] = useState<CrmLeadEvent[]>([]);
+  const [all, setAll] = useState(false);
+  // Read again when the lead changes: that is when its history grows.
+  const leadKey = JSON.stringify(lead);
+  useEffect(() => {
+    if (!leadId) { setEvents([]); return; }
+    let live = true;
+    api.adminCrmLead(leadId).then((d) => { if (live) setEvents(d.events ?? []); }).catch(() => {});
+    return () => { live = false; };
+  }, [leadId, leadKey]);
+
+  const items = useMemo(() => {
+    const out: { key: string; at: string; text: string }[] = [];
+    let run: CrmChatMessage[] = [];
+    const close = () => {
+      const last = run[run.length - 1];
+      if (!last?.at) { run = []; return; }
+      const who = last.direction === "inbound" ? "Customer replied" : last.senderVerified && last.senderName ? `${last.senderName} replied` : "We replied";
+      const types = new Set(run.flatMap((m) => m.attachments.map((a) => a.type)));
+      const what = run.length > 1 ? `${run.length} messages` : types.has("audio") ? "voice message" : types.has("image") ? "photo" : types.has("video") ? "video" : types.size ? "file" : "";
+      out.push({ key: `m${last.id}`, at: last.at, text: what ? `${who} (${what})` : who });
+      run = [];
+    };
+    for (const m of thread.messages) {
+      if (run.length && (run[0].direction !== m.direction || dayKey(run[0].at) !== dayKey(m.at))) close();
+      run.push(m);
+    }
+    close();
+    const first = thread.messages[0];
+    const opened = first?.at ? [{ key: "opened", at: first.at, text: "Conversation opened" }] : [];
+    const done = thread.tasks.flatMap((t) => { return t.completedAt ? [{ key: `t${t.id}`, at: t.completedAt, text: `Task done: ${t.title}` }] : []; });
+    const history = events.flatMap((e) => (e.at ? [{ key: `e${e.id}`, at: e.at, text: `${eventLabel(e)}${e.actorName ? ` · ${e.actorName}` : ""}` }] : []));
+    return [...opened, ...out, ...done, ...history].sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, ACTIVITY_MAX);
+  }, [thread.messages, thread.tasks, events]);
+
+  return (
+    <Card icon="clock" title="Activity">
+      {items.length === 0 ? <span className={css.quiet}>Nothing yet.</span> : (
+        <ol className={css.track}>
+          {(all ? items : items.slice(0, ACTIVITY_SHORT)).map((i) => <li key={i.key}><span>{i.text}</span><time>{myDateTime(i.at)}</time></li>)}
+        </ol>
+      )}
+      {items.length > ACTIVITY_SHORT && <button type="button" className={cx(css.btn, css.wide)} onClick={() => setAll(!all)}>{all ? "Show less" : `Show ${items.length - ACTIVITY_SHORT} more`}</button>}
+    </Card>
+  );
+}

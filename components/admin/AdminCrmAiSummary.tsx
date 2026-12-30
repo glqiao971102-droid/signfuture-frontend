@@ -2,6 +2,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { api, ApiError, type CrmAiSummary, type CrmAiSummaryResponse } from "@/lib/api";
+import { Icon } from "./AdminCrmIcons";
 
 /**
  * #5 One-click AI conversation summary card (mounted in the Inbox context panel).
@@ -183,10 +184,10 @@ export function AiSummaryCard({ conversationId, canGenerate, canForce = false }:
         aria-expanded={!isCollapsed}
         onClick={() => setCollapsed(!isCollapsed)}
       >
-        <span>✨ AI Summary</span>
+        <span className="crm-aisum-t"><Icon name="sparkle" size={20} />AI Summary</span>
         <span className="crm-aisum-h-r">
           {summary && res?.stale && <span className="crm-badge crm-badge-amber">{res.newMessages} new</span>}
-          <span className="crm-aisum-caret">{isCollapsed ? "▸" : "▾"}</span>
+          <Icon name="chevron" size={17} className={isCollapsed ? "crm-aisum-caret" : "crm-aisum-caret is-open"} />
         </span>
       </button>
 
@@ -240,12 +241,12 @@ export function AiSummaryCard({ conversationId, canGenerate, canForce = false }:
                 <div className="crm-aisum-actions">
                   <button
                     type="button"
-                    className={`crm-btn sm ${summary ? "ghost" : "primary"}`}
+                    className="crm-aisum-go"
                     onClick={runGenerate}
                     disabled={Boolean(blocked)}
                     title={blocked ?? (summary ? "Ask Claude to summarise the conversation again" : "Ask Claude to summarise this conversation")}
                   >
-                    {summary ? "↻ Regenerate" : "Summarize conversation"}
+                    <Icon name={summary ? "refresh" : "sparkle"} size={17} />{summary ? "Regenerate" : "Summarize conversation"}
                   </button>
                   {showWhy && <span className="crm-muted sm crm-aisum-why">{blocked}</span>}
                 </div>
@@ -261,17 +262,23 @@ export function AiSummaryCard({ conversationId, canGenerate, canForce = false }:
 }
 
 const AISUM_CSS = `
-.crm-aisum{background:var(--panel-strong);border:1px solid rgba(168,85,247,.35);border-radius:12px;margin:0 0 12px;overflow:hidden;min-width:0;}
-.crm-aisum-h{display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px;background:rgba(168,85,247,.10);border:0;color:var(--text);font:inherit;font-size:12.5px;font-weight:800;padding:8px 11px;cursor:pointer;text-align:left;}
+.crm-aisum{background:#121b28;border:1px solid #263242;border-radius:9px;margin:0 0 12px;min-width:0;}
+.crm-aisum-h{display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px;background:none;border:0;color:inherit;font:inherit;font-size:15px;font-weight:700;padding:10px 13px;cursor:pointer;text-align:left;}
+.crm-aisum-t{display:inline-flex;align-items:center;gap:11px;}
+.crm-aisum-t svg{color:#2fe0d3;}
 .crm-aisum-h:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px;}
 .crm-aisum-h-r{display:inline-flex;align-items:center;gap:6px;}
-.crm-aisum-caret{color:var(--muted);font-size:11px;}
-.crm-aisum-b{padding:10px 11px 11px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;line-height:1.5;overflow-wrap:anywhere;}
+.crm-aisum-caret{transition:transform .15s;}
+.crm-aisum-caret.is-open{transform:rotate(180deg);}
+.crm-aisum-b{margin:0 9px;padding:9px 4px 13px;border-top:1px solid #263242;display:flex;flex-direction:column;gap:9px;font-size:13px;line-height:1.5;overflow-wrap:anywhere;}
+.crm-aisum-go{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:34px;padding:5px 12px;border:1px solid #2fa79e;border-radius:7px;background:#0e2f33;color:#4fe9dd;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;overflow-wrap:normal;}
+.crm-aisum-go:hover:not(:disabled){background:#123d41;border-color:#2fe0d3;}
+.crm-aisum-go:disabled{opacity:.6;cursor:default;}
 .crm-aisum-headline{font-weight:700;font-size:13px;line-height:1.45;}
 .crm-aisum-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:var(--muted);font-size:11px;}
-.crm-aisum-sec{border-top:1px solid var(--line-soft);padding-top:6px;}
+.crm-aisum-sec{border-top:1px solid #263242;padding-top:6px;}
 .crm-aisum-sec.is-risk{border:1px solid rgba(251,191,36,.35);background:rgba(251,191,36,.06);border-radius:8px;padding:6px 8px;}
-.crm-aisum-l{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:#d8b4fe;margin-bottom:2px;}
+.crm-aisum-l{font-size:11.5px;font-weight:800;color:#5eead4;margin-bottom:2px;}
 .crm-aisum-sec.is-risk .crm-aisum-l{color:#fcd34d;}
 .crm-aisum-sec p{margin:0;}
 .crm-aisum-sec ul{margin:0;padding-left:16px;}
@@ -279,8 +286,8 @@ const AISUM_CSS = `
 .crm-aisum-empty{margin:0;}
 .crm-aisum-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;}
 .crm-aisum-why{line-height:1.4;}
-.crm-aisum-busy{display:flex;align-items:center;gap:8px;color:#d8b4fe;font-size:12px;font-weight:600;}
-.crm-aisum-spin{width:13px;height:13px;flex:0 0 auto;border-radius:50%;border:2px solid rgba(216,180,254,.3);border-top-color:#d8b4fe;animation:crm-aisum-rot .8s linear infinite;}
+.crm-aisum-busy{display:flex;align-items:center;gap:8px;color:#5eead4;font-size:12px;font-weight:600;}
+.crm-aisum-spin{width:13px;height:13px;flex:0 0 auto;border-radius:50%;border:2px solid rgba(94,234,212,.3);border-top-color:#5eead4;animation:crm-aisum-rot .8s linear infinite;}
 @keyframes crm-aisum-rot{to{transform:rotate(360deg);}}
 .crm-aisum-err{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:rgba(244,63,94,.1);border:1px solid rgba(244,63,94,.4);color:#fda4af;border-radius:8px;padding:6px 9px;font-size:12px;}
 @media (prefers-reduced-motion: reduce){.crm-aisum-spin{animation:none;}}

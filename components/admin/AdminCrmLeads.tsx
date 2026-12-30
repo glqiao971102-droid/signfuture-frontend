@@ -576,7 +576,7 @@ function LeadDetail({ detail, onEdit, onReassign, onConvert, onRefresh, onRefuse
   );
 }
 
-function eventLabel(e: { type: string; from: string | null; to: string | null; previousOwnerName: string | null; newOwnerName: string | null }) {
+export function eventLabel(e: { type: string; from: string | null; to: string | null; previousOwnerName: string | null; newOwnerName: string | null }) {
   // The owner is newOwnerName; a WhatsApp-ingested lead stores "Inbound WhatsApp from …" in `to`, which is not an owner.
   if (e.type === "created") return e.newOwnerName ? `Lead created — owner ${e.newOwnerName}` : `Lead created${e.to ? ` — ${e.to}` : ""}`;
   if (e.type === "owner_changed") return `Ownership: ${e.previousOwnerName || "—"} → ${e.newOwnerName || "—"}`;
