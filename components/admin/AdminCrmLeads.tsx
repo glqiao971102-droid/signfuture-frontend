@@ -35,6 +35,8 @@ function CameInShort({ iso }: { iso: string | null | undefined }) {
   const day = (d.getFullYear() === new Date().getFullYear() ? DAY_NO_YEAR : DAY).format(d);
   return <span className="crm-muted" style={{ fontSize: 10.5, whiteSpace: "nowrap" }} title={`Came in ${DAY.format(d)}, ${TIME.format(d)}`}>{day}</span>;
 }
+/** The customer's number, or a note when WhatsApp hides it (they use a WhatsApp username): "@name · no phone number". */
+const contactOf = (l: CrmLead & { contactNote?: string | null }) => l.customerPhone || l.contactNote || null;
 const titleCase = (s: string | null) => (s ? s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "—");
 const initials = (s: string) => (s || "?").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
 
@@ -343,7 +345,7 @@ export default function LeadsPanel() {
                   rows.map((l) => (
                     <tr key={l.id} className={`crm-row${selected === l.id ? " is-active" : ""}`} onClick={() => openDetail(l.id)}>
                       <td className="crm-mono crm-ls-nw">{l.leadNo}</td>
-                      <td>{l.customerName}{l.customerPhone && <div className="crm-muted sm">{l.customerPhone}</div>}</td>
+                      <td>{l.customerName}{contactOf(l) && <div className="crm-muted sm">{contactOf(l)}</div>}</td>
                       <td style={{ whiteSpace: "nowrap" }}><CameIn iso={l.createdAt} /></td>
                       <td><span className="crm-pill"><span className="crm-avatar" style={{ width: 24, height: 24, fontSize: 9 }}>{initials(l.currentOwnerName || "?")}</span>{l.currentOwnerName || "—"}</span></td>
                       <td className="sm">
@@ -469,7 +471,7 @@ function LeadDetail({ detail, onEdit, onReassign, onConvert, onRefresh, onRefuse
         <Kv label="Current Owner" value={l.currentOwnerName || "Unassigned"} />
         <Kv label="Original Owner" value={l.originalOwnerName || l.currentOwnerName || "—"} />
         <Kv label="Assigned WhatsApp Number" value={detail.number ? detail.number.phoneNumber : "—"} />
-        <Kv label="Contact" value={l.customerPhone || "—"} />
+        <Kv label="Contact" value={contactOf(l) || "—"} />
         {l.company && <Kv label="Company" value={l.company} />}
         <SourceRow lead={l} canEdit={canEditLeads} onChanged={onRefresh} onRefused={onRefused} />
         <Kv label="Est. Value" value={rm(l.estValue)} />

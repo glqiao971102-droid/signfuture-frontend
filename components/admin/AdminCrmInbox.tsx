@@ -416,7 +416,7 @@ function ThreadView({ thread, onBack, onDetails, onRefresh, loadNotif }: { threa
         <span className="crm-avatar">{initials(c.customerName)}</span>
         <div className="crm-thread-who">
           {c.known ? <span className="crm-ixs-who"><b>{c.customerName}</b><KnownChip known={c.known} /></span> : <b>{c.customerName}</b>}
-          <span className="crm-muted sm">{c.customerPhone || "No phone"}{thread.number ? ` · ${thread.number.phoneNumber}` : ""}</span>
+          <span className="crm-muted sm">{c.customerPhone || (c as { contactNote?: string | null }).contactNote || "No phone"}{thread.number ? ` · ${thread.number.phoneNumber}` : ""}</span>
         </div>
         {isLocal && <button type="button" className="crm-btn ghost sm" onClick={simulate} title="Demo: simulate an incoming customer message">⤵ Simulate incoming</button>}
         <button type="button" className="crm-inbox-detailsbtn crm-btn ghost sm" onClick={onDetails} title="Customer details">ⓘ</button>
@@ -658,7 +658,7 @@ function ContextPanel({ thread, onBack, reread, loadNotif, loadList }: { thread:
   return (
     <div className="crm-ctx">
       <button type="button" className="crm-inbox-ctxback crm-btn ghost sm" onClick={onBack}>← Back to chat</button>
-      <div className="crm-ctx-head"><span className="crm-avatar">{initials(c.customerName)}</span><div><b>{c.customerName}</b><div className="crm-muted sm">{c.customerPhone || "No phone"}</div></div></div>
+      <div className="crm-ctx-head"><span className="crm-avatar">{initials(c.customerName)}</span><div><b>{c.customerName}</b><div className="crm-muted sm">{c.customerPhone || (c as { contactNote?: string | null }).contactNote || "No phone"}</div></div></div>
       <div className="crm-draw-actions">
         {c.customerPhone && <a className="crm-btn ghost sm" href={`https://wa.me/${digits(c.customerPhone)}`} target="_blank" rel="noreferrer">WhatsApp</a>}
         {c.customerPhone && <a className="crm-btn ghost sm" href={`tel:${c.customerPhone}`}>📞 Call</a>}
